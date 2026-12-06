@@ -1,8 +1,8 @@
-# CMFR for iPhone. `xcodegen generate` then `./build.sh` (or the Build iOS workflow): an unsigned IPA that AltStore,
-# SideStore or any signing tool signs with your Apple ID.
-name: CMFR
+# CMF Map for iPhone: the phone half of the CMF Watch Pro 2's map apps. `xcodegen generate` then `./build.sh` (or the
+# Build workflow): an unsigned IPA that AltStore, SideStore or any signing tool signs with your Apple ID.
+name: CMFMap
 options:
-  bundleIdPrefix: app.cmfr
+  bundleIdPrefix: app.cmfmap
   developmentLanguage: en
   deploymentTarget:
     iOS: "17.0"
@@ -11,10 +11,6 @@ packages:
     path: WireKit
   HubKit:
     path: HubKit
-  # face and app descriptions on fmc.tools are markdown
-  MarkdownUI:
-    url: https://github.com/gonzalezreal/swift-markdown-ui
-    exactVersion: 2.4.1
 settings:
   base:
     DEVELOPMENT_TEAM: ""
@@ -23,55 +19,37 @@ settings:
     CODE_SIGNING_REQUIRED: "NO"
     CODE_SIGN_IDENTITY: ""
 targets:
-  CMFR:
+  CMFMap:
     type: application
     platform: iOS
     sources: [App]
     dependencies:
       - package: WireKit
       - package: HubKit
-      - package: MarkdownUI
-      # whatsmeow (MPL-2.0) via gomobile: a static framework, linked, not embedded (WABridge/build.sh makes it)
-      - framework: WABridge/WABridge.xcframework
-        embed: false
     entitlements:
-      path: App/CMFR.entitlements
+      path: App/CMFMap.entitlements
     info:
       path: App/Info.plist
       properties:
         CFBundleShortVersionString: $(MARKETING_VERSION)
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
-        CFBundleDisplayName: CMFR
+        CFBundleDisplayName: CMF Map
         UILaunchScreen: {}
-        # the watch wakes the app by BLE; location only while navigating
-        UIBackgroundModes: [bluetooth-central, location, audio, fetch]
-        BGTaskSchedulerPermittedIdentifiers: [app.cmfr.ios.whatsapp-sync]
+        # the watch wakes the app by BLE; location keeps it running while a map app is in use (Hub.swift KeepAlive)
+        UIBackgroundModes: [bluetooth-central, location]
         UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait]
-        NSBluetoothAlwaysUsageDescription: CMFR talks to your CMF Watch Pro 2 next to Nothing X.
+        NSBluetoothAlwaysUsageDescription: CMF Map talks to your CMF Watch Pro 2 next to Nothing X.
+        NSLocationWhenInUseUsageDescription: Maps, Navigation and Offline Maps on the watch use where you are.
+        NSLocationAlwaysAndWhenInUseUsageDescription: Set Always so the maps on your watch work with the phone in your pocket.
+        NSSpeechRecognitionUsageDescription: Voice typing in the watch's map search turns what you say into text on this iPhone.
+        # PhoneServices answers the watch's generic requests; only these two need a reason
         NSCalendarsFullAccessUsageDescription: Watch apps you allow show your upcoming events on the watch.
-        NSRemindersFullAccessUsageDescription: Watch apps you allow show your reminders on the watch and mark them done.
-        NSLocationWhenInUseUsageDescription: Maps, Navigation, the offline map's position and the weather use where you are.
-        NSLocationAlwaysAndWhenInUseUsageDescription: Maps and Navigation keep the turns coming on the watch while the phone is locked.
-        NSPhotoLibraryUsageDescription: Your newest photos show as a gallery on the watch.
-        NSSpeechRecognitionUsageDescription: Voice typing on the watch turns what you say into text on this iPhone.
-        # the watch's voice recordings, in Files › On My iPhone › CMFR › Recordings
-        UIFileSharingEnabled: true
-        LSSupportsOpeningDocumentsInPlace: true
+        NSRemindersFullAccessUsageDescription: Watch apps you allow show your reminders on the watch.
         ITSAppUsesNonExemptEncryption: false
-        # build-time keys (build.sh: CMFR_SPOTIFY_CLIENT_ID, CMFR_GEMINI_KEY, CMFR_GOOGLE_CLIENT_ID; CI: the repo's
-        # secrets); empty = typed in the app
-        CMFRSpotifyClientID: $(CMFR_SPOTIFY_CLIENT_ID)
-        CMFRGeminiKey: $(CMFR_GEMINI_KEY)
-        CMFRGoogleClientID: $(CMFR_GOOGLE_CLIENT_ID)
-        LSApplicationQueriesSchemes: [spotify, comgooglemaps]
-        # fmc://install?url=… (fmc.tools), cmfr://spotify (Spotify sign-in), cmfr://nav?… (directions)
-        CFBundleURLTypes:
-          - CFBundleURLName: app.cmfr
-            CFBundleURLSchemes: [cmfr, fmc]
     settings:
       base:
-        PRODUCT_BUNDLE_IDENTIFIER: app.cmfr.ios
-        PRODUCT_NAME: CMFR
+        PRODUCT_BUNDLE_IDENTIFIER: app.cmfmap.ios
+        PRODUCT_NAME: CMFMap
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         MARKETING_VERSION: "1.0"
         CURRENT_PROJECT_VERSION: "1"
@@ -80,27 +58,12 @@ targets:
         GENERATE_INFOPLIST_FILE: NO
         LOCALIZATION_PREFERS_STRING_CATALOGS: YES
         SWIFT_EMIT_LOC_STRINGS: YES
-        # Go's runtime (WABridge): DNS and the system's certificates
-        OTHER_LDFLAGS: ["$(inherited)", "-lresolv", "-framework", "Security", "-framework", "CoreFoundation"]
-  CMFRTests:
-    type: bundle.unit-test
-    platform: iOS
-    sources: [AppTests]
-    dependencies:
-      - target: CMFR
-    settings:
-      base:
-        GENERATE_INFOPLIST_FILE: YES
-        SWIFT_VERSION: "5.0"
-        TEST_HOST: "$(BUILT_PRODUCTS_DIR)/CMFR.app/CMFR"
-        BUNDLE_LOADER: "$(TEST_HOST)"
 schemes:
-  CMFR:
+  CMFMap:
     build:
       targets:
-        CMFR: all
+        CMFMap: all
     test:
       targets:
-        - CMFRTests
         - package: WireKit/WireKitTests
         - package: HubKit/HubKitTests

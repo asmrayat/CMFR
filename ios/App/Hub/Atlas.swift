@@ -133,7 +133,7 @@ import WireKit
         gen += 1
         let g = gen
         Task {
-            guard let here = await nav.here() else { return fail("Location is off for CMFR") }
+            guard let here = await nav.here() else { return fail(nav.locationProblem) }
             let near = focus ?? here.coordinate
             // a town of that name far away too (Matara from Colombo): its own group after the places round us
             async let far = q == nil ? nil : self.town(q!, from: near)
@@ -407,7 +407,7 @@ import WireKit
         currentID = id
         gen += 1
         let g = gen
-        guard let here = await nav.here() else { return fail("Location is off for CMFR") }
+        guard let here = await nav.here() else { return fail(nav.locationProblem) }
         let req = MKLocalSearch.Request()
         req.naturalLanguageQuery = q
         req.resultTypes = .address
@@ -595,7 +595,7 @@ import WireKit
     /// `wide`: zoomed far out (AtlasScene.wideScene); `far`: farther still (its far kind).
     private func homeMap(round: (Double, Double)?, id: UInt8 = 0, wide: Bool = false, far: Bool = false) async -> [Data]? {
         guard let here = await nav.here() else {
-            fail("Location is off for CMFR")
+            fail(nav.locationProblem)
             return nil
         }
         // Maps opened again near where the last map round us was made: that map, from memory, at once (no tiles to

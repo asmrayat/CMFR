@@ -1,8 +1,9 @@
+import CoreLocation
 import Foundation
 import UIKit
 import WireKit
 
-// CMFR's phone side of the watch apps (cmf-watch-sdk sdk/examples): each app's messages go to its service here,
+// CMF Map's phone side of the map watch apps (Maps, Navigation, Offline Maps) (cmf-watch-sdk sdk/examples): each app's messages go to its service here,
 // by the app's name in the loader. RPCListener's link wakes the app (BLE notify) when a watch app talks, and a
 // service only works while its app is open on the watch, or while the user does something here (Mail alone checks
 // the inbox each minute, and only while Mail is open on the watch).
@@ -18,19 +19,9 @@ import WireKit
 @MainActor @Observable final class Hub {
     static let shared = Hub()
 
-    let spotify = SpotifyService()
-    let gemini = GeminiService()
     let maps = MapsService()
     let nav = NavService()
-    let photos = PhotosService()
-    let mail = MailService()
-    let notes = NotesService()
-    let whatsapp = WhatsAppService()
-    let youtube = YouTubeMusicService()
-    let spotifyPlayer = SpotifyPlayerService()
-    let recorder = RecorderService()
     let atlas = AtlasService()
-    let browser = BrowserService()
 
     /// slot → app name, from the loader (RPCListener).
     private(set) var apps: [Int: String] = [:]
@@ -42,10 +33,7 @@ import WireKit
     var linked: Bool { session != nil }
 
     private var services: [String: WatchService] {
-        [SpotifyService.app: spotify, GeminiService.app: gemini, MapsService.app: maps, NavService.app: nav,
-         PhotosService.app: photos, MailService.app: mail, NotesService.app: notes, WhatsAppService.app: whatsapp,
-         YouTubeMusicService.app: youtube, SpotifyPlayerService.app: spotifyPlayer, RecorderService.app: recorder,
-         AtlasService.app: atlas, BrowserService.app: browser]
+        [MapsService.app: maps, NavService.app: nav, AtlasService.app: atlas]
     }
 
     func attach(_ s: KSession?, apps: [Int: String]) {
@@ -55,7 +43,6 @@ import WireKit
 
     func setApps(_ a: [Int: String]) { apps = a }
 
-    /// Spotify Control was called Spotify before; the name is the on-watch player's now (SpotifyPlayerService).
     func slot(of app: String) -> Int? {
         apps.first { $0.value == app }?.key
     }
@@ -73,24 +60,12 @@ import WireKit
         guard let service = services[name] else { return }
         lastApp = name
         lastHeard = .now
-        // YouTube Music's credit comes 10 times a second while it plays: straight through
-        if name == YouTubeMusicService.app || name == SpotifyPlayerService.app || name == RecorderService.app, m.first == UInt8(ascii: "F") {
-            return service.receive(m)
-        }
-        // the watch runs one app at a time: WhatsApp goes offline when another talks
-        if name != WhatsAppService.app {
-            whatsapp.otherApp()
-            // awake for another watch app: a WhatsApp catch-up if it's on and due
-            Task { await whatsapp.catchUp() }
-        }
-        // and music stops when its app is closed: YouTube Music, Spotify
-        if name != YouTubeMusicService.app { youtube.otherApp() }
-        if name != SpotifyPlayerService.app { spotifyPlayer.otherApp() }
-        if name != RecorderService.app { recorder.otherApp() }
-        if name != BrowserService.app { browser.otherApp() }
+        // the phone in a pocket: stay running while a map app talks (a map's scene takes longer than a BLE wake's
+        // ~10 s to send), see KeepAlive
+        KeepAlive.shared.touch()
         let bg = UIApplication.shared.beginBackgroundTask(withName: "hub")
         service.receive(m)
-        Task { try? await Task.sleep(for: .seconds(8)); UIApplication.shared.endBackgroundTask(bg) }
+        Task { try? await Task.sleep(for: .seconds(25)); UIApplication.shared.endBackgroundTask(bg) }
     }
 
     /// Messages to `app`, in order; only while it is the app running (the stub refuses another slot's).
@@ -199,4 +174,64 @@ enum Pixels {
         }
         return rgb
     }
+}
+
+/// Keeps CMF Map running in the background while a map app on the watch is in use, the way a phone companion does
+/// for Apple Watch or Galaxy Watch maps: a low-power location session (100 m, iOS's background location mode) from
+/// the watch's first message until 2 minutes after its last. iOS suspends an app a few seconds after a BLE wake;
+/// one with location updates on keeps running, so a map's scene, a search or a route finish with the phone locked,
+/// and the position stays fresh (LastFix). Needs location "Always" to start from the background.
+@MainActor final class KeepAlive: NSObject, CLLocationManagerDelegate {
+    static let shared = KeepAlive()
+    private let manager = CLLocationManager()
+    private var until = Date.distantPast
+    private(set) var on = false
+
+    override private init() {
+        super.init()
+        manager.delegate = self
+        manager.desiredAccuracy = kCLLocationAccuracyHundredMeters
+        manager.distanceFilter = 25
+        manager.pausesLocationUpdatesAutomatically = false
+        manager.activityType = .otherNavigation
+    }
+
+    var canRunInBackground: Bool { manager.authorizationStatus == .authorizedAlways }
+
+    func touch() {
+        until = .now.addingTimeInterval(120)
+        guard !on else { return }
+        let s = manager.authorizationStatus
+        let active = UIApplication.shared.applicationState == .active
+        guard s == .authorizedAlways || (s == .authorizedWhenInUse && active) else {
+            DevLog.shared.log("background: location is not Always, iOS may pause CMF Map")
+            return
+        }
+        on = true
+        manager.allowsBackgroundLocationUpdates = true
+        manager.showsBackgroundLocationIndicator = false
+        manager.startUpdatingLocation()
+        DevLog.shared.log("background: kept running for the map apps")
+        Task {
+            while self.on {
+                try? await Task.sleep(for: .seconds(15))
+                if Date.now > self.until { self.stop() }
+            }
+        }
+    }
+
+    func stop() {
+        guard on else { return }
+        on = false
+        manager.stopUpdatingLocation()
+        manager.allowsBackgroundLocationUpdates = false
+        DevLog.shared.log("background: map apps quiet, location off")
+    }
+
+    nonisolated func locationManager(_ m: CLLocationManager, didUpdateLocations l: [CLLocation]) {
+        guard let last = l.last else { return }
+        Task { @MainActor in LastFix.save(last) }
+    }
+
+    nonisolated func locationManager(_ m: CLLocationManager, didFailWithError error: Error) {}
 }

@@ -83,6 +83,8 @@ public enum VectorPack {
             var n = 0
             let keep = items.filter { it in
                 switch it.kind {
+                // buildings would fill each cell to the build's cap and push roads out: Offline Maps leaves them out
+                case .area where it.cls == AtlasScene.building: return false
                 case .line, .carrier: return it.cls <= maxRoad
                 case .label where it.cls == AtlasScene.poi || it.cls >= AtlasScene.food:
                     n += 1

@@ -49,17 +49,12 @@ struct DeveloperView: View {
 
     var body: some View {
         List {
-            #if DEBUG
-            Section {
-                NavigationLink("Wake probe", value: ContentView.Route.wakeProbe)
-            }
-            #endif
             Section {
                 ForEach(Array(log.lines.enumerated().reversed()), id: \.offset) { _, line in
                     Text(line).font(.caption.monospaced()).textSelection(.enabled)
                 }
                 if log.lines.isEmpty {
-                    Text("Nothing yet. Requests from watch apps and reading the faces show up here.").foregroundStyle(.secondary)
+                    Text("Nothing yet. The watch link and requests from the map apps show up here.").foregroundStyle(.secondary)
                 }
             } header: {
                 Text("Log")

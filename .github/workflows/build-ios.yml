@@ -1,9 +1,10 @@
-name: Build CMFR
+name: Build CMF Map
 
-# Everything CMFR puts on the watch and the phone, built here from source:
-#   1. watch: the watch apps and the App Loader from cmf-watch-sdk at a pinned commit (no downloaded binaries)
+# Everything CMF Map puts on the watch and the phone, built here from source:
+#   1. watch: the map watch apps (Maps, Navigation, Offline Maps) and the App Loader from cmf-watch-sdk at a pinned
+#      commit, with CMF Map's own changes (watch-patches/*.patch) on top: no downloaded binaries
 #   2. test:  the protocol tests (HubKit, WireKit)
-#   3. ios:   the unsigned CMFR.ipa with those apps and that loader inside, and no built-in API keys
+#   3. ios:   the unsigned CMFMap.ipa with those apps and that loader inside
 # Sideload the IPA with AltStore, SideStore or Sideloadly. Runs on every push to main, or by hand with a release tag.
 on:
   push:
@@ -23,6 +24,8 @@ env:
   SDK_REPO: InukaAsith/cmf-watch-sdk
   SDK_REF: 6ae99a324ea4a90752ff6dd8252b9fbb2d192e94
   LOADER_VERSION: '13'
+  # the map apps only (scripts/apps.tsv's crates)
+  MAP_APPS: atlas maps nav
 
 jobs:
   watch:
@@ -40,10 +43,19 @@ jobs:
           rustup component add llvm-tools
           echo "$(rustc --print sysroot)/lib/rustlib/x86_64-unknown-linux-gnu/bin" >> "$GITHUB_PATH"
           cargo install resvg --locked
-      - name: CMFR on the watch's own screens
+      - uses: actions/checkout@v4
+        with:
+          path: cmfmap
+          sparse-checkout: watch-patches
+      - name: CMF Map's changes to the watch apps
         working-directory: sdk
         run: |
-          grep -rl --include='*.rs' 'CMFX' sdk fw | xargs -r sed -i 's/CMFX/CMFR/g'
+          shopt -s nullglob
+          for p in ../cmfmap/watch-patches/*.patch; do
+            echo "applying $(basename "$p")"
+            git apply --whitespace=nowarn "$p"
+          done
+          grep -rl --include='*.rs' 'CMFX' sdk fw | xargs -r sed -i 's/CMFX/CMF Map/g'
           ! grep -rn --include='*.rs' 'CMFX' sdk fw
       - name: Watch apps
         working-directory: sdk
@@ -55,6 +67,7 @@ jobs:
           json="["
           while IFS=$'\t' read -r crate version name; do
             [[ -z "$crate" || "$crate" == \#* ]] && continue
+            [[ " $MAP_APPS " == *" $crate "* ]] || continue
             echo "::group::$name ($crate v$version)"
             scripts/build-app "$crate" "$version" "$name"
             cp "target/$crate.wp2app" "$out/"
@@ -84,7 +97,7 @@ jobs:
           } >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v4
         with:
-          name: CMFR-watch
+          name: CMFMap-watch
           path: watch-build/
           if-no-files-found: error
 
@@ -106,7 +119,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with:
-          name: CMFR-watch
+          name: CMFMap-watch
           path: watch-build
       - name: Xcode
         run: |
@@ -114,13 +127,6 @@ jobs:
           echo "Using $X"
           sudo xcode-select -s "$X"
           xcodebuild -version
-      # WABridge: whatsmeow for the WhatsApp watch app, built with gomobile before xcodegen links it
-      - uses: actions/setup-go@v5
-        with:
-          go-version: '1.26'
-          cache-dependency-path: ios/WABridge/go.sum
-      - name: WABridge (whatsmeow via gomobile)
-        run: bash ios/WABridge/build.sh
       - name: XcodeGen
         run: brew install xcodegen xcbeautify
       - name: Build
@@ -130,21 +136,17 @@ jobs:
           # fetch-apps.sh copies every .wp2app in CMFR_APPS, and a second loader.wp2app breaks the app bundle)
           CMFR_APPS: ${{ github.workspace }}/watch-build
           CMFR_LOADER: ${{ github.workspace }}/watch-build/loader/loader.wp2app
-          CMFR_LOADER_TAG: CMFR build ${{ github.run_number }} (sdk ${{ env.SDK_REF }})
-          # no built-in keys: Spotify, Gemini and Google are typed in the app, so they are yours
-          CMFR_SPOTIFY_CLIENT_ID: ''
-          CMFR_GEMINI_KEY: ''
-          CMFR_GOOGLE_CLIENT_ID: ''
+          CMFR_LOADER_TAG: CMF Map build ${{ github.run_number }} (sdk ${{ env.SDK_REF }})
         run: bash ios/build.sh
       - uses: actions/upload-artifact@v4
         with:
-          name: CMFR-iOS
-          path: ios/dist/CMFR.ipa
+          name: CMFMap-iOS
+          path: ios/dist/CMFMap.ipa
           if-no-files-found: error
       - name: Release
         if: ${{ inputs.tag != '' }}
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release view "${{ inputs.tag }}" >/dev/null 2>&1 || gh release create "${{ inputs.tag }}" --draft --title "CMFR ${{ inputs.tag }}" --notes "Built by run ${{ github.run_number }} from ${{ github.sha }}, watch side from ${{ env.SDK_REPO }}@${{ env.SDK_REF }}."
-          gh release upload "${{ inputs.tag }}" ios/dist/CMFR.ipa watch-build/*.wp2app watch-build/loader/loader.wp2app watch-build/apps.json watch-build/SHA256SUMS --clobber
+          gh release view "${{ inputs.tag }}" >/dev/null 2>&1 || gh release create "${{ inputs.tag }}" --draft --title "CMF Map ${{ inputs.tag }}" --notes "Built by run ${{ github.run_number }} from ${{ github.sha }}, watch side from ${{ env.SDK_REPO }}@${{ env.SDK_REF }}."
+          gh release upload "${{ inputs.tag }}" ios/dist/CMFMap.ipa watch-build/*.wp2app watch-build/loader/loader.wp2app watch-build/apps.json watch-build/SHA256SUMS --clobber

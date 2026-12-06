@@ -65,8 +65,12 @@ enum Checks {
                           [(tags: [0, 0], type: 3, geom: geom([[(1000, 1000), (1600, 1000), (1600, 1600), (1000, 1600)]], close: true))])
             tile += layer("poi", ["class", "name", "rank"], ["cafe", "Cafe Kumbuk", "3"],
                           [(tags: [0, 0, 1, 1, 2, 2], type: 1, geom: [UInt64(1 | 1 << 3), zz(cu), zz(cv)].flatMap(varint))])
+            // a building next to the café (CMF Map): a 0x12 area record, after everything else
+            tile += layer("building", [], [],
+                          [(tags: [], type: 3, geom: geom([[(cu + 20, cv + 20), (cu + 60, cv + 20), (cu + 60, cv + 60), (cu + 20, cv + 60)]], close: true))])
             let feats = AtlasScene.decode(Data(tile))
-            if feats.count != 4 || feats[0].parts.first?.count != 4 || feats[3].props["name"] != "Cafe Kumbuk" {
+            if feats.count != 5 || feats[0].parts.first?.count != 4 || feats[3].props["name"] != "Cafe Kumbuk"
+                || feats[4].layer != "building" {
                 bad.append("atlas: decode \(feats.map { ($0.layer, $0.parts.count) })")
             }
             let centre = AtlasScene.xy(AtlasScene.latLon(0, 0, o), o)
@@ -88,7 +92,7 @@ enum Checks {
             }
             if i != b.count || half != 1500 { bad.append("atlas: scene length \(i) of \(b.count), r \(half)") }
             if kinds.first != 0x4D || !kinds.contains(0x21) || !kinds.contains(0x11) || !kinds.contains(0x29)
-                || !kinds.contains(0x43) { bad.append("atlas: scene kinds \(kinds.map { String($0, radix: 16) })") }
+                || !kinds.contains(0x43) || kinds.last != 0x12 { bad.append("atlas: scene kinds \(kinds.map { String($0, radix: 16) })") }
             if names != ["Galle Rd"] || labels != ["Searched", "Cafe Kumbuk"] { bad.append("atlas: names \(names) \(labels)") }
             let msgs = AtlasProto.scene(id: 3, data: data, me: (5, -7), centre: (0, 0), r: half)
             if msgs[0].count != 14 || msgs.dropFirst().contains(where: { $0.count > 128 || $0[0] != UInt8(ascii: "d") })

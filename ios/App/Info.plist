@@ -5,7 +5,7 @@
 	<key>CFBundleDevelopmentRegion</key>
 	<string>$(DEVELOPMENT_LANGUAGE)</string>
 	<key>CFBundleDisplayName</key>
-	<string>CMFR</string>
+	<string>CMF Map</string>
 	<key>CFBundleExecutable</key>
 	<string>$(EXECUTABLE_NAME)</string>
 	<key>CFBundleIdentifier</key>
@@ -18,38 +18,26 @@
 	<string>APPL</string>
 	<key>CFBundleShortVersionString</key>
 	<string>$(MARKETING_VERSION)</string>
-	<key>CFBundleURLTypes</key>
-	<array>
-		<dict>
-			<key>CFBundleURLName</key>
-			<string>tools.fmc.companion</string>
-			<key>CFBundleURLSchemes</key>
-			<array>
-				<string>fmc</string>
-			</array>
-		</dict>
-	</array>
 	<key>CFBundleVersion</key>
 	<string>$(CURRENT_PROJECT_VERSION)</string>
 	<key>ITSAppUsesNonExemptEncryption</key>
 	<false/>
 	<key>NSBluetoothAlwaysUsageDescription</key>
-	<string>CMFR connects to your watch to install watch faces and to read which apps are on it.</string>
+	<string>CMF Map talks to your CMF Watch Pro 2 next to Nothing X.</string>
 	<key>NSCalendarsFullAccessUsageDescription</key>
 	<string>Watch apps you allow show your upcoming events on the watch.</string>
+	<key>NSLocationAlwaysAndWhenInUseUsageDescription</key>
+	<string>Set Always so the maps on your watch work with the phone in your pocket.</string>
 	<key>NSLocationWhenInUseUsageDescription</key>
-	<string>Watch apps you allow get the weather and your town, rounded to about 10 km.</string>
-	<key>NSSpeechRecognitionUsageDescription</key>
-	<string>Voice typing on the watch turns what you say into text on this iPhone.</string>
-	<key>UIFileSharingEnabled</key>
-	<true/>
-	<key>LSSupportsOpeningDocumentsInPlace</key>
-	<true/>
+	<string>Maps, Navigation and Offline Maps on the watch use where you are.</string>
 	<key>NSRemindersFullAccessUsageDescription</key>
-	<string>Watch apps you allow show your reminders on the watch and mark them done.</string>
+	<string>Watch apps you allow show your reminders on the watch.</string>
+	<key>NSSpeechRecognitionUsageDescription</key>
+	<string>Voice typing in the watch's map search turns what you say into text on this iPhone.</string>
 	<key>UIBackgroundModes</key>
 	<array>
 		<string>bluetooth-central</string>
+		<string>location</string>
 	</array>
 	<key>UILaunchScreen</key>
 	<dict/>

@@ -551,12 +551,36 @@ import UIKit
             }
         }
         guard [.authorizedWhenInUse, .authorizedAlways].contains(manager.authorizationStatus) else { return nil }
+        // "While Using" gets no fix once CMFR is in the background (the phone in a pocket, the watch asking): ask once,
+        // on screen, for "Always" (iOS shows its upgrade prompt; Settings changes it after that)
+        Self.askAlways(manager)
         if let l = phoneOrWatch, -l.timestamp.timeIntervalSinceNow < 20, l.horizontalAccuracy < 100 { return l }
         Task { try? await Task.sleep(for: .seconds(10)); self.fix(nil) }
-        return await withCheckedContinuation { c in
+        let l: CLLocation? = await withCheckedContinuation { (c: CheckedContinuation<CLLocation?, Never>) in
             fixWaiters.append(c)
             manager.requestLocation()
         }
+        if let l { LastFix.save(l); return l }
+        // no fix now (iOS relaunched CMFR for the watch with nothing cached): the last one this app saw, if recent
+        return LastFix.recent
+    }
+
+    /// Why `here()` came back empty, for the watch (59 bytes at most: AtlasProto.error).
+    var locationProblem: String {
+        switch manager.authorizationStatus {
+        case .denied, .restricted: "Location is off for CMFR"
+        case .authorizedWhenInUse where UIApplication.shared.applicationState != .active:
+            "Phone locked: set CMFR Location to Always"
+        default: "Couldn't find where you are"
+        }
+    }
+
+    /// The "Always" upgrade prompt, once, only while CMFR is on screen (iOS shows nothing from the background).
+    static func askAlways(_ m: CLLocationManager) {
+        guard m.authorizationStatus == .authorizedWhenInUse, UIApplication.shared.applicationState == .active,
+              !UserDefaults.standard.bool(forKey: "location-always-asked") else { return }
+        UserDefaults.standard.set(true, forKey: "location-always-asked")
+        m.requestAlwaysAuthorization()
     }
 
     private func fix(_ l: CLLocation?) {
@@ -741,6 +765,7 @@ import UIKit
     nonisolated func locationManager(_ m: CLLocationManager, didUpdateLocations locs: [CLLocation]) {
         guard let loc = locs.last else { return }
         Task { @MainActor in
+            LastFix.save(loc)
             // the watch's GPS in charge: the phone's fixes aren't mixed in
             guard !self.usingWatch else { return }
             if !self.fixWaiters.isEmpty { self.fix(loc) }
@@ -865,5 +890,28 @@ import UIKit
         lastS = nil
         progress = []
         try? await sendRoute()
+    }
+}
+
+
+/// The phone's last good fix, kept across launches: iOS relaunches CMFR in the background for a watch request with
+/// no location cached, and a map round where you were minutes ago beats "location is off".
+enum LastFix {
+    private static let key = "last-fix"
+    /// Older than this is not where you are any more.
+    static let maxAge: TimeInterval = 10 * 60
+
+    static func save(_ l: CLLocation) {
+        guard l.horizontalAccuracy >= 0, l.horizontalAccuracy < 100 else { return }
+        UserDefaults.standard.set([l.coordinate.latitude, l.coordinate.longitude, l.horizontalAccuracy,
+                                   l.timestamp.timeIntervalSince1970], forKey: key)
+    }
+
+    static var recent: CLLocation? {
+        guard let v = UserDefaults.standard.array(forKey: key) as? [Double], v.count == 4 else { return nil }
+        let at = Date(timeIntervalSince1970: v[3])
+        guard -at.timeIntervalSinceNow < maxAge else { return nil }
+        return CLLocation(coordinate: CLLocationCoordinate2D(latitude: v[0], longitude: v[1]), altitude: 0,
+                          horizontalAccuracy: v[2], verticalAccuracy: -1, timestamp: at)
     }
 }

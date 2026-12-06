@@ -54,7 +54,7 @@ import UIKit
         heard = ""; sent = ""; samples = 0
         ended = false; finished = false
         bg = UIApplication.shared.beginBackgroundTask(withName: "dictation")
-        note = rec && name == WhatsAppService.app ? [] : nil
+        note = nil
         if rec, note == nil { openFile() }
         // the watch sends its messages after a frame from the phone: ask often while it talks
         let g = gen
@@ -152,8 +152,8 @@ import UIKit
             // the watch hears how it went once it is sent
             note = nil
             Task {
-                let said = await Hub.shared.whatsapp.sendVoice(samples, rate: VoiceProto.rate)
-                try? await Hub.shared.send(app, VoiceProto.text(.final, said))
+                _ = samples // voice notes went to WhatsApp, which CMF Map doesn't have
+                try? await Hub.shared.send(app, VoiceProto.text(.problem, "Not available"))
             }
         } else if record {
             let secs = samples / Int(VoiceProto.rate)

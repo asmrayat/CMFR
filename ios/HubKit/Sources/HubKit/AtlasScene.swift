@@ -13,6 +13,10 @@ public enum AtlasScene {
     // record kinds and classes (scene.rs)
     static let area: UInt8 = 0x10, line: UInt8 = 0x20, name: UInt8 = 0x30, label: UInt8 = 0x40
     static let water = 0, park = 1
+    /// Building outlines (OpenMapTiles' `building` layer): street zoom only, drawn by the watch from close in.
+    static let building = 2
+    /// The fewest square metres a building needs (a shed is noise at a watch's scale), its most points.
+    static let minBuildingArea = 40.0, maxBuildingPts = 24
     static let motorway = 0, primary = 1, secondary = 2, tertiary = 3, minor = 4, path = 5, rail = 6, waterway = 7
     static let carrier = 8
     static let place = 0, poi = 1, waterName = 2
@@ -156,7 +160,7 @@ public enum AtlasScene {
             }
         }
         guard ["transportation", "transportation_name", "water", "landcover", "park", "waterway", "poi", "place",
-               "water_name"].contains(name) else { return [] }
+               "water_name", "building"].contains(name) else { return [] }
         return feats.compactMap { feature(b, $0, layer: name, keys: keys, values: values, extent: extent) }
     }
 
@@ -327,6 +331,17 @@ public enum AtlasScene {
             }
             let cls = f.props["class"] ?? "", sub = f.props["subclass"] ?? ""
             switch f.layer {
+            case "building":
+                // the street zoom's scenes only: a wide scene's tiles have too many to be any use far out
+                guard z >= zoom, f.type == 3 else { continue }
+                for ring in f.parts where signedArea(ring) > 0 {
+                    let g = geo(ring)
+                    let xs = g.map(\.0), ys = g.map(\.1)
+                    guard let x0 = xs.min(), let x1 = xs.max(), let y0 = ys.min(), let y1 = ys.max(),
+                          x1 >= lo.0, x0 <= hi.0, y1 >= lo.1, y0 <= hi.1,
+                          (x1 - x0) * (y1 - y0) >= minBuildingArea else { continue }
+                    out.append(Item(kind: .area, cls: building, pts: g))
+                }
             case "water", "park", "landcover":
                 guard f.type == 3 else { continue }
                 if f.layer == "water", cls == "swimming_pool" { continue }
@@ -383,7 +398,8 @@ public enum AtlasScene {
 
     /// The scene's bytes, most important first, as much as fits `cap`; `full`: something was left out.
     /// `tol`: simplification × this (a coarse level of Offline Maps' pack keeps fewer points).
-    static func build(_ items: [Item], extra: [Item] = [], cap: Int = cap, tol scale: Double = 1) -> (data: Data, full: Bool) {
+    static func build(_ items: [Item], extra: [Item] = [], cap: Int = cap, tol scale: Double = 1,
+                      centre: Pt = (0, 0)) -> (data: Data, full: Bool) {
         let isPOI = { (c: Int) in c == poi || c >= food }
         let tiers: [[Item]] = [
             extra,
@@ -400,14 +416,25 @@ public enum AtlasScene {
             items.filter { $0.kind == .line && $0.cls == path },
             items.filter { $0.kind == .line && $0.cls == rail },
         ]
+        // buildings last and only as room allows, the nearest to the centre first: they never make the scene "full"
+        // (that would shrink the map's square for them)
+        let centreOf = { (pts: [Pt]) -> Pt in
+            (pts.map(\.0).reduce(0, +) / Double(pts.count), pts.map(\.1).reduce(0, +) / Double(pts.count))
+        }
+        let mid = centre
+        let buildings = items.filter { $0.kind == .area && $0.cls == building }
+            .map { (it: $0, d: hypot(centreOf($0.pts).0 - mid.0, centreOf($0.pts).1 - mid.1)) }
+            .sorted { $0.d < $1.d }.map(\.it)
         var out = Data(), names: [String: Int] = [:], full = false
-        for tier in tiers {
+        for (t, tier) in (tiers + [buildings]).enumerated() {
+            let optional = t == tiers.count
             for it in tier {
                 var rec = Data(), new: [String] = []
                 switch it.kind {
                 case .area:
-                    var tol = 3.0 * scale, ring = simplify(it.pts, tol)
-                    while ring.count > maxRing { tol *= 1.6; ring = simplify(it.pts, tol) }
+                    let most = it.cls == building ? maxBuildingPts : maxRing
+                    var tol = (it.cls == building ? 1.0 : 3.0) * scale, ring = simplify(it.pts, tol)
+                    while ring.count > most { tol *= 1.6; ring = simplify(it.pts, tol) }
                     guard ring.count >= 3 else { continue }
                     rec.append(area | UInt8(it.cls)); rec.le(UInt16(ring.count)); rec += encode(ring)
                 case .line, .carrier:
@@ -437,7 +464,11 @@ public enum AtlasScene {
                     rec.append(label | UInt8(it.cls)); rec.le(i16(it.pts[0].0)); rec.le(i16(it.pts[0].1))
                     rec += Data([UInt8(clamping: it.rank), UInt8(t.count)]) + t
                 }
-                if out.count + rec.count > cap { full = true; continue }
+                if out.count + rec.count > cap {
+                    if optional { break }
+                    full = true
+                    continue
+                }
                 out += rec
                 for n in new { names[n] = names.count }
             }
@@ -457,7 +488,8 @@ public enum AtlasScene {
             let lo = (centre.0 - r, centre.1 - r), hi = (centre.0 + r, centre.1 + r)
             let extra = pins.filter { lo.0 <= $0.0.0 && $0.0.0 <= hi.0 && lo.1 <= $0.0.1 && $0.0.1 <= hi.1 }
                 .enumerated().map { Item(kind: .label, cls: searched, pts: [$0.element.0], name: $0.element.1, rank: $0.offset) }
-            let (data, full) = build(items(feats, origin: o, centre: centre, r: r), extra: extra, cap: cap)
+            let (data, full) = build(items(feats, origin: o, centre: centre, r: r), extra: extra, cap: cap,
+                                     centre: centre)
             if !full || k == radii.count - 1 { return (data, r) }
         }
         return (Data(), radii[0])

@@ -182,7 +182,7 @@ import WireKit
     /// A local notification with the default sound, or none. "Find my phone" is the same with its sound on: critical
     /// alerts need Apple's entitlement and iOS gives a background app no way to play its own audio.
     func notify(_ package: String, _ alert: PhoneAlert) async throws {
-        let app = StoreApps.shared.listing(package)?.name ?? package
+        let app = package
         let n = UNMutableNotificationContent()
         n.title = alert.find ? String(localized: "Find my phone") : alert.title.isEmpty ? app : alert.title
         n.body = alert.find && alert.body.isEmpty ? String(localized: "\(app) on your watch is looking for this phone.") : alert.body

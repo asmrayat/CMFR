@@ -153,7 +153,8 @@ actor KLock {
             WatchModel.shared.linkCameBack()
             _ = try await KLock.shared.run { try await session.ping() } // registers: the stub sends us EVENTs
             _ = try? await UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound])
-            // a restart's old loop ends late: it must not detach the new session
+            // a restart's old loop ends late: it must not detach the new session, nor attach its own over it
+            guard !Task.isCancelled else { return .failed }
             self.session = session
             Hub.shared.attach(session, apps: apps)
             defer {
@@ -197,8 +198,6 @@ actor KLock {
     /// The watch apps' background jobs that are due, while the link is up: in the foreground and in the ~10 s a BLE
     /// wake gives. ponytail: no BGAppRefreshTask; it wakes without the link, and delivering needs it.
     private func runDueJobs(_ session: KSession) async {
-        // awake anyway: WhatsApp catches up if it's on and due (a date check otherwise)
-        Task { @MainActor in await Hub.shared.whatsapp.catchUp() }
         let now = Date.now
         for (package, jobs) in Jobs.shared.all {
             for j in jobs where j.due(now) {
@@ -235,7 +234,7 @@ actor KLock {
     }
 
     private func handle(_ message: Data, slot: Int, _ session: KSession) async {
-        // CMFR: the hub's watch apps (Spotify, Gemini, maps, navigation, photos) talk their own protocols
+        // CMF Map: the map watch apps (Maps, Navigation, Offline Maps) talk their own protocols
         guard message.starts(with: rpcPrefix) else {
             if apps[slot] == nil, let state = try? await KLock.shared.run({ try await readLoader(session) }) {
                 apps = state.apps.mapValues(\.name)
@@ -285,8 +284,6 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
     func application(_ app: UIApplication,
                      didFinishLaunchingWithOptions options: [UIApplication.LaunchOptionsKey: Any]? = nil) -> Bool {
         UNUserNotificationCenter.current().delegate = self
-        WhatsAppService.registerRefresh()
-        if UserDefaults.standard.bool(forKey: "wa.keepSynced") { WhatsAppService.scheduleRefresh() }
         RPCListener.shared.start()
         NotificationCenter.default.addObserver(forName: UIApplication.willEnterForegroundNotification, object: nil,
                                                queue: .main) { _ in

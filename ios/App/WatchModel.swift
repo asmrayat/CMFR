@@ -41,11 +41,8 @@ import WireKit
         do {
             let state = try await read()
             phase = .checked(state)
-            Analytics.track("watch_connected", ["firmware": state == nil ? "stock" : "patched"])
             lastLoader = state
             RPCListener.shared.update(state)
-            // an order the watch refused with Busy goes now
-            if AppOrder.shared.unsent { Task { await AppOrder.shared.send(self) } }
         } catch {
             phase = .failed(error.localizedDescription)
             lastLoader = nil
@@ -82,7 +79,6 @@ import WireKit
         }
         defer { watchdog.cancel() }
         try await link.connect()
-        AppOrder.shared.watch = link.watchID?.uuidString
         return try await KLock.shared.run { try await Self.open(link) }.1
     }
 

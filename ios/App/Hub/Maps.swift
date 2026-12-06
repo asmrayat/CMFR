@@ -250,6 +250,8 @@ import UIKit
         askedAt = .now
         if !on {
             if manager.authorizationStatus == .notDetermined { manager.requestWhenInUseAuthorization() }
+            // background updates need "Always" when they start with CMFR off screen
+            NavService.askAlways(manager)
             on = true
             manager.allowsBackgroundLocationUpdates = true
             manager.showsBackgroundLocationIndicator = true

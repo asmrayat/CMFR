@@ -1,0 +1,202 @@
+diff --git a/hosts/atlashost.py b/hosts/atlashost.py
+index 8e7d483..11d8ed6 100644
+--- a/hosts/atlashost.py
++++ b/hosts/atlashost.py
+@@ -50,6 +50,18 @@ def town(centre, r):
+             feats.append(("line", cls, pts, None, 0))
+             feats.append(("carrier", cls, pts, name, 0))
+     feats.append(("area", sc.PARK, [(-900, 900), (-500, 900), (-500, 1300), (-900, 1300)], None, 0))
++    # CMF Map: buildings, a few to a block (the streets are 200 m apart), the corner ones L-shaped
++    for bx in range(lo, hi, 200):
++        for by in range(lo, hi, 200):
++            if -900 <= bx <= -500 and 900 <= by <= 1300 or 260 <= bx <= 760 and -700 <= by <= -200:
++                continue  # the park and the lake
++            for i, (ox, oy) in enumerate([(25, 55), (110, 55), (25, 130), (110, 130)]):
++                x, y = bx + ox, by + oy
++                if i == 0:
++                    ring = [(x, y), (x + 60, y), (x + 60, y + 25), (x + 25, y + 25), (x + 25, y + 50), (x, y + 50)]
++                else:
++                    ring = [(x, y), (x + 55, y), (x + 55, y + 40), (x, y + 40)]
++                feats.append(("area", sc.BUILDING, ring, None, 0))
+     feats.append(("area", sc.WATER, [(300, -700), (700, -620), (760, -300), (420, -200), (260, -420)], None, 0))
+     feats.append(("label", sc.WATER_NAME, (500, -450), "Beira Lake", 1))
+     feats.append(("label", sc.PLACE, (-700, 600), "Cinnamon Gardens", 1))
+diff --git a/hosts/atlasscene.py b/hosts/atlasscene.py
+index de9531d..e971379 100644
+--- a/hosts/atlasscene.py
++++ b/hosts/atlasscene.py
+@@ -11,7 +11,7 @@ import argparse, gzip, json, math, pathlib, struct, urllib.request
+ CAP = 30 * 1024
+ MAX_RING = 512
+ AREA, LINE, NAME, LABEL = 0x10, 0x20, 0x30, 0x40
+-WATER, PARK = 0, 1
++WATER, PARK, BUILDING = 0, 1, 2
+ MOTORWAY, PRIMARY, SECONDARY, TERTIARY, MINOR, PATH, RAIL, WATERWAY = range(8)
+ CARRIER = 8
+ PLACE, POI, WATER_NAME = 0, 1, 2
+@@ -253,17 +253,26 @@ def build(feats, cap=CAP - 512, report=False):
+         [f for f in feats if f[0] == "line" and f[1] == PATH],
+         [f for f in feats if f[0] == "line" and f[1] == RAIL],
+     ]
++    # CMF Map (AtlasScene.swift): buildings last, nearest the scene's middle first, only as room allows: they never
++    # make the scene full
++    def mid(g):
++        return (sum(q[0] for q in g) / len(g), sum(q[1] for q in g) / len(g))
++    centre = mid([q for f in feats if f[0] != "label" for q in f[2]] or [(0, 0)])
++    buildings = sorted((f for f in feats if f[0] == "area" and f[1] == BUILDING),
++                       key=lambda f: (mid(f[2])[0] - centre[0]) ** 2 + (mid(f[2])[1] - centre[1]) ** 2)
+     out = bytearray()
+     names: dict[str, int] = {}
+     full = False
+-    for tier in tiers:
++    for t, tier in enumerate(tiers + [buildings]):
++        optional = t == len(tiers)
+         for kind, cls, g, name, rank in tier:
+             rec = bytearray()
+             new: list[str] = []
+             if kind == "area":
+-                tol = 3.0
++                most = 24 if cls == BUILDING else MAX_RING
++                tol = 1.0 if cls == BUILDING else 3.0
+                 ring = simplify(g, tol)
+-                while len(ring) > MAX_RING:
++                while len(ring) > most:
+                     tol *= 1.6
+                     ring = simplify(g, tol)
+                 if len(ring) < 3:
+@@ -291,6 +300,8 @@ def build(feats, cap=CAP - 512, report=False):
+                 x, y = (max(-32000, min(32000, round(v))) for v in g)
+                 rec += bytes([LABEL | cls]) + struct.pack("<hhBB", x, y, min(rank, 255), len(t)) + t
+             if len(out) + len(rec) > cap:
++                if optional:
++                    break
+                 full = True
+                 continue
+             out += rec
+diff --git a/sdk/examples/atlas/src/render.rs b/sdk/examples/atlas/src/render.rs
+index 3a75656..3f5996b 100644
+--- a/sdk/examples/atlas/src/render.rs
++++ b/sdk/examples/atlas/src/render.rs
+@@ -14,6 +14,12 @@ use cmf_wp2_ui::motion::{angle, cos, isqrt, sin};
+ pub const BG: Rgb = Rgb(0x1E, 0x26, 0x33);
+ const WATER: Rgb = Rgb(0x10, 0x23, 0x3F);
+ const PARK: Rgb = Rgb(0x1F, 0x3D, 0x34);
++// CMF Map: buildings a shade lighter than the land, their edges lighter still
++const BUILDING: Rgb = Rgb(0x2B, 0x35, 0x46);
++const BUILDING_EDGE: Rgb = Rgb(0x3B, 0x47, 0x5C);
++/// Buildings from this zoom in (half a pixel a metre: a house is a few pixels), their edges from closer still.
++const BUILDING_K: i32 = 128;
++const EDGE_K: i32 = 208;
+ const RED: Rgb = Rgb(0xEA, 0x43, 0x35);
+ pub const ROUTE: Rgb = Rgb(0x42, 0x85, 0xF4);
+ const ROUTE_CASE: Rgb = Rgb(0x1A, 0x4A, 0xA8);
+@@ -191,6 +197,33 @@ fn fill(s: &mut &'static Api, pts: &[(i16, i16)], c: u16) {
+     }
+ }
+ 
++/// A building's edge: 1 px, no antialiasing (a dense block has hundreds of them).
++fn edge(s: &mut &'static Api, a: (i16, i16), b: (i16, i16)) {
++    let (mut x0, mut y0, x1, y1) = (i32::from(a.0), i32::from(a.1), i32::from(b.0), i32::from(b.1));
++    let (dx, dy) = ((x1 - x0).abs(), -(y1 - y0).abs());
++    let (sx, sy) = (if x0 < x1 { 1 } else { -1 }, if y0 < y1 { 1 } else { -1 });
++    let mut err = dx + dy;
++    let c = BUILDING_EDGE.rgb565();
++    // a far point (clamped to ±2000) would walk far off the panel: stop once it can't come back
++    for _ in 0..1400 {
++        if (0..466).contains(&x0) && (0..466).contains(&y0) {
++            Surface::rect(s, x0, y0, 1, 1, c);
++        }
++        if x0 == x1 && y0 == y1 {
++            break;
++        }
++        let e2 = 2 * err;
++        if e2 >= dy {
++            err += dy;
++            x0 += sx;
++        }
++        if e2 <= dx {
++            err += dx;
++            y0 += sy;
++        }
++    }
++}
++
+ // --- text along a street: the label in a 1-bit buffer, read back turned
+ 
+ const TW: usize = 384;
+@@ -437,9 +470,16 @@ pub fn draw(
+     if !unsafe { OVER } {
+         Surface::rect(&mut s, 0, 0, 466, 466, BG.rgb565());
+     }
+-    // areas
++    // areas: water and parks, then (zoomed in) the buildings over them
++    for pass in 0..2 {
++    if pass == 1 && v.k < BUILDING_K {
++        break;
++    }
+     for r in sc.recs() {
+         if let Rec::Area { class, pts } = r {
++            if (class == scene::BUILDING) != (pass == 1) {
++                continue;
++            }
+             let ring = ring();
+             let mut n = 0;
+             let (mut lo, mut hi) = ((i32::MAX, i32::MAX), (i32::MIN, i32::MIN));
+@@ -453,14 +493,30 @@ pub fn draw(
+                 }
+             }
+             if n >= 3 && hi.0 >= 0 && lo.0 < 466 && hi.1 >= 0 && lo.1 < 466 {
+-                fill(
+-                    &mut s,
+-                    &ring[..n],
+-                    if class == scene::WATER { WATER } else { PARK }.rgb565(),
+-                );
++                if class == scene::BUILDING {
++                    // a speck: not worth the time a frame has
++                    if hi.0 - lo.0 < 3 && hi.1 - lo.1 < 3 {
++                        continue;
++                    }
++                    fill(&mut s, &ring[..n], BUILDING.rgb565());
++                    // edges close in, on buildings big enough to show them
++                    if v.k >= EDGE_K && (hi.0 - lo.0 >= 8 || hi.1 - lo.1 >= 8) {
++                        for i in 0..n {
++                            let (a, b) = (ring[if i == 0 { n - 1 } else { i - 1 }], ring[i]);
++                            edge(&mut s, a, b);
++                        }
++                    }
++                } else {
++                    fill(
++                        &mut s,
++                        &ring[..n],
++                        if class == scene::WATER { WATER } else { PARK }.rgb565(),
++                    );
++                }
+             }
+         }
+     }
++    }
+     // roads, minor first
+     let best = best();
+     *best = [(0, (0, 0), (0, 0), 0); scene::MAX_NAMES];
+diff --git a/sdk/examples/atlas/src/scene.rs b/sdk/examples/atlas/src/scene.rs
+index 687b4cc..c65c801 100644
+--- a/sdk/examples/atlas/src/scene.rs
++++ b/sdk/examples/atlas/src/scene.rs
+@@ -8,7 +8,8 @@
+ //!
+ //! The blob is records, one after another, each drawn as soon as it and all before it have come:
+ //!
+-//! - `0x10 | c, n:u16, pts` an area (ring, closed, 512 points at most), c: 0 water, 1 park or green.
++//! - `0x10 | c, n:u16, pts` an area (ring, closed, 512 points at most), c: 0 water, 1 park or green, 2 a building
++//!   (CMF Map: drawn from close in, render.rs BUILDING_K; the phone sends them last, as room allows).
+ //! - `0x20 | c, name:u8, n:u8, pts` a line, c: 0 motorway or trunk, 1 primary, 2 secondary, 3 tertiary, 4 minor
+ //!   street, 5 path, 6 railway, 7 waterway; `name` an index into the names (0xFF none). With 8 added to c the line
+ //!   is not drawn: it only carries its street's name (OpenStreetMap's street names come as lines of their own).
+@@ -34,6 +35,7 @@ pub const LABEL: u8 = 0x40;
+ 
+ pub const WATER: u8 = 0;
+ pub const PARK: u8 = 1;
++pub const BUILDING: u8 = 2;
+ pub const MOTORWAY: u8 = 0;
+ pub const PRIMARY: u8 = 1;
+ pub const SECONDARY: u8 = 2;

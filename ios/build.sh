@@ -1,25 +1,20 @@
 #!/bin/bash
-# CMFR for iOS: an unsigned IPA (dist/CMFR.ipa) that AltStore, SideStore or any signing tool signs with your Apple
-# ID when it installs it. Needs Xcode (the Build iOS workflow has it) and XcodeGen (brew install xcodegen).
+# CMF Map for iOS: an unsigned IPA (dist/CMFMap.ipa) that AltStore, SideStore or any signing tool signs with your
+# Apple ID when it installs it. Needs Xcode (the Build workflow has it) and XcodeGen (brew install xcodegen).
+# CMFR_APPS / CMFR_LOADER: the watch apps and App Loader built from source (the workflow's watch job).
 set -euo pipefail
 cd "$(dirname "$0")"
-# whatsmeow for the WhatsApp watch app (Go + gomobile); CI builds it in its own step
-[ -d WABridge/WABridge.xcframework ] || bash WABridge/build.sh
-# the App Loader the Firmware page installs: the newest cmf-watch-sdk release of it
 bash fetch-loader.sh
-# the watch apps the Apps page installs: the newest cmf-watch-sdk release of them
 bash fetch-apps.sh
 xcodegen generate --quiet
 rm -rf build dist
-xcodebuild -project CMFR.xcodeproj -scheme CMFR -configuration Release -sdk iphoneos \
+xcodebuild -project CMFMap.xcodeproj -scheme CMFMap -configuration Release -sdk iphoneos \
   -destination 'generic/platform=iOS' -derivedDataPath build \
   CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" \
   ${VERSION:+MARKETING_VERSION=$VERSION} ${BUILD_NUMBER:+CURRENT_PROJECT_VERSION=$BUILD_NUMBER} \
-  CMFR_SPOTIFY_CLIENT_ID="${CMFR_SPOTIFY_CLIENT_ID:-}" CMFR_GEMINI_KEY="${CMFR_GEMINI_KEY:-}" \
-  CMFR_GOOGLE_CLIENT_ID="${CMFR_GOOGLE_CLIENT_ID:-}" \
   build | (command -v xcbeautify >/dev/null && xcbeautify || cat)
-APP=build/Build/Products/Release-iphoneos/CMFR.app
+APP=build/Build/Products/Release-iphoneos/CMFMap.app
 mkdir -p dist/Payload
 cp -R "$APP" dist/Payload/
-(cd dist && zip -qry CMFR.ipa Payload && rm -rf Payload)
-ls -lh dist/CMFR.ipa
+(cd dist && zip -qry CMFMap.ipa Payload && rm -rf Payload)
+ls -lh dist/CMFMap.ipa
