@@ -69,12 +69,13 @@ jobs:
           (cd fw && cargo build --release -p wp2-loader)
           mkdir -p target
           llvm-objcopy -O binary --set-section-flags .data=alloc,load,contents "$rel/wp2-loader" target/loader.bin
+          mkdir -p "$GITHUB_WORKSPACE/watch-build/loader"
           uv run --locked wp2apps pack target/loader.bin --elf "$rel/wp2-loader" --kind loader --name loader \
-            --version "$LOADER_VERSION" --output "$GITHUB_WORKSPACE/watch-build/loader.wp2app"
+            --version "$LOADER_VERSION" --output "$GITHUB_WORKSPACE/watch-build/loader/loader.wp2app"
       - name: Summary
         working-directory: watch-build
         run: |
-          sha256sum *.wp2app apps.json > SHA256SUMS
+          sha256sum *.wp2app apps.json loader/loader.wp2app > SHA256SUMS
           {
             echo "### Watch side, built from ${SDK_REPO}@${SDK_REF:0:7}"
             echo '```'
@@ -125,9 +126,10 @@ jobs:
       - name: Build
         env:
           BUILD_NUMBER: ${{ github.run_number }}
-          # the watch apps and loader from the watch job, not a downloaded release
+          # the watch apps and loader from the watch job, not a downloaded release (the loader in its own folder:
+          # fetch-apps.sh copies every .wp2app in CMFR_APPS, and a second loader.wp2app breaks the app bundle)
           CMFR_APPS: ${{ github.workspace }}/watch-build
-          CMFR_LOADER: ${{ github.workspace }}/watch-build/loader.wp2app
+          CMFR_LOADER: ${{ github.workspace }}/watch-build/loader/loader.wp2app
           CMFR_LOADER_TAG: CMFR build ${{ github.run_number }} (sdk ${{ env.SDK_REF }})
           # no built-in keys: Spotify, Gemini and Google are typed in the app, so they are yours
           CMFR_SPOTIFY_CLIENT_ID: ''
@@ -145,4 +147,4 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           gh release view "${{ inputs.tag }}" >/dev/null 2>&1 || gh release create "${{ inputs.tag }}" --draft --title "CMFR ${{ inputs.tag }}" --notes "Built by run ${{ github.run_number }} from ${{ github.sha }}, watch side from ${{ env.SDK_REPO }}@${{ env.SDK_REF }}."
-          gh release upload "${{ inputs.tag }}" ios/dist/CMFR.ipa watch-build/*.wp2app watch-build/apps.json watch-build/SHA256SUMS --clobber
+          gh release upload "${{ inputs.tag }}" ios/dist/CMFR.ipa watch-build/*.wp2app watch-build/loader/loader.wp2app watch-build/apps.json watch-build/SHA256SUMS --clobber
