@@ -107,14 +107,19 @@ actor KLock {
         task?.cancel()
         task = nil
         link?.unstick()
+        link?.dropSessions()
         start()
     }
 
+    /// Pauses the listener (a watch face install, a firmware or app transfer: they open their own link). The link and
+    /// its central stay for the app's life: start() makes a new central only when there is none, so the restore id is
+    /// never on two at once. A second one gets `.unsupported` from iOS and the listener stays dead until a relaunch
+    /// (the "may not use Bluetooth" after every install or faces read, cleared only by toggling the permission).
     func stop() {
         task?.cancel()
         task = nil
-        link?.disconnect()
-        link = nil
+        link?.unstick() // the old loop's waiting step ends and the loop with its task
+        link?.dropSessions()
     }
 
     /// What WatchModel.check read: the apps by slot, and a loader on a watch that had none.
@@ -137,8 +142,8 @@ actor KLock {
             let (session, state) = try await KLock.shared.run { try await WatchModel.open(link) }
             guard let state else {
                 DevLog.shared.log("stock firmware: not listening")
+                // the central stays (its restore id must never be on two): connect() takes the watch up again later
                 link.disconnect()
-                if self.link === link { self.link = nil }
                 return .stock
             }
             apps = state.apps.mapValues(\.name)
@@ -181,7 +186,7 @@ actor KLock {
                     DevLog.shared.log("slot \(slot): no answer in 30 s, listening on")
                 }
             }
-            DevLog.shared.log("link dropped")
+            DevLog.shared.log(Task.isCancelled ? "paused (a transfer has the watch)" : "link dropped")
             return up ? .failed : .dropped
         } catch {
             DevLog.shared.log("link: \(error.localizedDescription)")

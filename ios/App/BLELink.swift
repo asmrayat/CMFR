@@ -12,11 +12,13 @@ import WireKit
 //   ended it for memory, and the restored link is taken up again.
 
 enum BLEError: LocalizedError {
-    case off, unauthorized, noWatch, missing, failed(String)
+    // unsupported: what iOS reports for a second central with a restore id already in use (not a permission)
+    case off, unauthorized, unsupported, noWatch, missing, failed(String)
     var errorDescription: String? {
         switch self {
         case .off: String(localized: "Bluetooth is off.")
         case .unauthorized: String(localized: "CMFR may not use Bluetooth. Allow it in Settings.")
+        case .unsupported: String(localized: "iOS refused this Bluetooth link. Close CMFR and open it again.")
         case .noWatch: String(localized: "No watch connected. Open Nothing X and make sure the watch is connected.")
         case .missing: String(localized: "This watch does not offer the expected services.")
         case .failed(let m): m
@@ -105,6 +107,12 @@ final class BLELink: NSObject, Link, @unchecked Sendable {
         peripheral = nil
         failQueued(BLEError.failed(String(localized: "The watch disconnected.")))
         finish(BLEError.failed(String(localized: "The watch disconnected."))) // a connect waiting on a pending reconnect
+    }
+
+    /// The sessions on the link are over (their loop ended): their handlers go, the link and its central stay.
+    /// A new session registers its own handler.
+    func dropSessions() {
+        lock.withLock { handlers.removeAll() }
     }
 
     /// Ends whatever waits (a step, queued writes) and keeps the link: its loop starts again on it.
@@ -209,7 +217,8 @@ extension BLELink: CBCentralManagerDelegate, CBPeripheralDelegate {
             }
             finish()
         case .poweredOff: finish(BLEError.off)
-        case .unauthorized, .unsupported: finish(BLEError.unauthorized)
+        case .unauthorized: finish(BLEError.unauthorized)
+        case .unsupported: finish(BLEError.unsupported)
         default: break
         }
     }
