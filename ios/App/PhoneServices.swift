@@ -4,7 +4,7 @@ import UIKit
 import UserNotifications
 import WireKit
 
-// The phone's side of the miniapp services (docs/miniapp-rpc.md, "Methods"): EventKit, CoreLocation, Open-Meteo (CMFX: WeatherKit needs a paid developer account, a sideloaded app has none),
+// The phone's side of the miniapp services (docs/miniapp-rpc.md, "Methods"): EventKit, CoreLocation, Open-Meteo (CMFR: WeatherKit needs a paid developer account, a sideloaded app has none),
 // URLSession. Grants come from Permissions; the byte layouts and the dispatcher live in WireKit (RPC.swift).
 
 @MainActor final class PhoneServices: NSObject, RPCHost {
@@ -149,7 +149,7 @@ import WireKit
     func http(_ call: HTTPCall, package: String) async throws -> (code: Int, body: Data) {
         var req = URLRequest(url: call.url, timeoutInterval: 6)
         req.httpMethod = call.method
-        req.setValue("CMFX", forHTTPHeaderField: "User-Agent")
+        req.setValue("CMFR", forHTTPHeaderField: "User-Agent")
         if !call.body.isEmpty { req.httpBody = call.body }
         for h in requestHeaders(Permissions.shared.headers(package, call.host), body: call.body) {
             req.setValue(h.value, forHTTPHeaderField: h.name)

@@ -36,7 +36,7 @@ import WireKit
     private var picGen = 0
     private var loadWaiters: [CheckedContinuation<Void, Never>] = []
 
-    /// iOS runs and draws web pages only while CMFX is in front: with the phone locked or asleep (or another app
+    /// iOS runs and draws web pages only while CMFR is in front: with the phone locked or asleep (or another app
     /// open) WebKit's page process is suspended (its scripts held, snapshots blank or never back; Apple: by design,
     /// there is no way round it). Then page view doesn't wait on it: the page's text comes at once (fetched here,
     /// no browser), and its picture when the phone is unlocked (`pictureLater`).

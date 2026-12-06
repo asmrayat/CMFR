@@ -1,15 +1,15 @@
 #!/bin/bash
-# The App Loader CMFX installs: the newest cmf-watch-sdk release with a `loader.wp2app` asset (scripts/release-loader
+# The App Loader CMFR installs: the newest cmf-watch-sdk release with a `loader.wp2app` asset (scripts/release-loader
 # there, or its FMC release workflow), put in the app as App/Loader/loader.wp2app with loader.json naming the release.
-# CMFX_LOADER=path/to/loader.wp2app uses a local build instead; CMFX_LOADER_REPO picks another repository.
+# CMFR_LOADER=path/to/loader.wp2app uses a local build instead; CMFR_LOADER_REPO picks another repository.
 set -euo pipefail
 cd "$(dirname "$0")"
-repo=${CMFX_LOADER_REPO:-InukaAsith/cmf-watch-sdk}
+repo=${CMFR_LOADER_REPO:-InukaAsith/cmf-watch-sdk}
 out=App/Loader
 mkdir -p "$out"
-if [ -n "${CMFX_LOADER:-}" ]; then
-    cp "$CMFX_LOADER" "$out/loader.wp2app"
-    printf '{"tag":"local build"}\n' > "$out/loader.json"
+if [ -n "${CMFR_LOADER:-}" ]; then
+    cp "$CMFR_LOADER" "$out/loader.wp2app"
+    printf '{"tag":"%s"}\n' "${CMFR_LOADER_TAG:-local build}" > "$out/loader.json"
 else
     auth=()
     [ -n "${GITHUB_TOKEN:-}" ] && auth=(-H "Authorization: Bearer $GITHUB_TOKEN")

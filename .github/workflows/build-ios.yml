@@ -1,21 +1,92 @@
-name: Build iOS
+name: Build CMFR
 
-# An unsigned IPA for sideloading (AltStore, SideStore or any signing tool signs it with your Apple ID when it
-# installs it). On every push to main, or by hand with a release tag to attach the IPA to.
+# Everything CMFR puts on the watch and the phone, built here from source:
+#   1. watch: the watch apps and the App Loader from cmf-watch-sdk at a pinned commit (no downloaded binaries)
+#   2. test:  the protocol tests (HubKit, WireKit)
+#   3. ios:   the unsigned CMFR.ipa with those apps and that loader inside, and no built-in API keys
+# Sideload the IPA with AltStore, SideStore or Sideloadly. Runs on every push to main, or by hand with a release tag.
 on:
   push:
     branches: [main]
   workflow_dispatch:
     inputs:
       tag:
-        description: Release to put the IPA on (e.g. v1.0.0; made as a draft if it isn't there). Empty = run artifact only.
+        description: Release to attach the IPA and watch files to (e.g. v1.0.0; made as a draft if missing). Empty = run artifacts only.
         required: false
         default: ''
 
 permissions:
   contents: write
 
+env:
+  # the watch side's source: a full commit SHA, so the build can't change under you
+  SDK_REPO: InukaAsith/cmf-watch-sdk
+  SDK_REF: 6ae99a324ea4a90752ff6dd8252b9fbb2d192e94
+  LOADER_VERSION: '13'
+
 jobs:
+  watch:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: ${{ env.SDK_REPO }}
+          ref: ${{ env.SDK_REF }}
+          path: sdk
+      - uses: astral-sh/setup-uv@v6
+      - name: Rust (as cmf-watch-sdk's own CI)
+        run: |
+          rustup target add thumbv7em-none-eabi
+          rustup component add llvm-tools
+          echo "$(rustc --print sysroot)/lib/rustlib/x86_64-unknown-linux-gnu/bin" >> "$GITHUB_PATH"
+          cargo install resvg --locked
+      - name: CMFR on the watch's own screens
+        working-directory: sdk
+        run: |
+          grep -rl --include='*.rs' 'CMFX' sdk fw | xargs -r sed -i 's/CMFX/CMFR/g'
+          ! grep -rn --include='*.rs' 'CMFX' sdk fw
+      - name: Watch apps
+        working-directory: sdk
+        env:
+          WP2_PUBLIC: '1'
+        run: |
+          out="$GITHUB_WORKSPACE/watch-build"
+          mkdir -p "$out"
+          json="["
+          while IFS=$'\t' read -r crate version name; do
+            [[ -z "$crate" || "$crate" == \#* ]] && continue
+            echo "::group::$name ($crate v$version)"
+            scripts/build-app "$crate" "$version" "$name"
+            cp "target/$crate.wp2app" "$out/"
+            json+="{\"file\":\"$crate.wp2app\",\"name\":\"$name\",\"version\":$version},"
+            echo "::endgroup::"
+          done < scripts/apps.tsv
+          printf '%s]\n' "${json%,}" > "$out/apps.json"
+      - name: App Loader
+        working-directory: sdk
+        run: |
+          rel=fw/target/thumbv7em-none-eabi/release
+          (cd fw && cargo build --release -p wp2-loader)
+          mkdir -p target
+          llvm-objcopy -O binary --set-section-flags .data=alloc,load,contents "$rel/wp2-loader" target/loader.bin
+          uv run --locked wp2apps pack target/loader.bin --elf "$rel/wp2-loader" --kind loader --name loader \
+            --version "$LOADER_VERSION" --output "$GITHUB_WORKSPACE/watch-build/loader.wp2app"
+      - name: Summary
+        working-directory: watch-build
+        run: |
+          sha256sum *.wp2app apps.json > SHA256SUMS
+          {
+            echo "### Watch side, built from ${SDK_REPO}@${SDK_REF:0:7}"
+            echo '```'
+            cat SHA256SUMS
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: CMFR-watch
+          path: watch-build/
+          if-no-files-found: error
+
   test:
     runs-on: macos-26
     steps:
@@ -27,11 +98,15 @@ jobs:
       - name: WireKit
         run: cd ios/WireKit && swift test
 
-  build:
+  ios:
+    needs: watch
     runs-on: macos-26
     steps:
       - uses: actions/checkout@v4
-      # the newest Xcode on the runner (the iOS 26 SDK: Liquid Glass; the app runs from iOS 17)
+      - uses: actions/download-artifact@v4
+        with:
+          name: CMFR-watch
+          path: watch-build
       - name: Xcode
         run: |
           X=$(ls -d /Applications/Xcode_*.app | sort -V | tail -1)
@@ -50,30 +125,24 @@ jobs:
       - name: Build
         env:
           BUILD_NUMBER: ${{ github.run_number }}
-          # Settings › Secrets and variables › Actions; empty: typed in the app instead
-          CMFX_SPOTIFY_CLIENT_ID: ${{ secrets.CMFX_SPOTIFY_CLIENT_ID }}
-          CMFX_GEMINI_KEY: ${{ secrets.CMFX_GEMINI_KEY }}
-          CMFX_GOOGLE_CLIENT_ID: ${{ secrets.CMFX_GOOGLE_CLIENT_ID }}
-          # the newest cmf-watch-sdk loader release goes in the app (ios/fetch-loader.sh)
-          GITHUB_TOKEN: ${{ github.token }}
+          # the watch apps and loader from the watch job, not a downloaded release
+          CMFR_APPS: ${{ github.workspace }}/watch-build
+          CMFR_LOADER: ${{ github.workspace }}/watch-build/loader.wp2app
+          CMFR_LOADER_TAG: CMFR build ${{ github.run_number }} (sdk ${{ env.SDK_REF }})
+          # no built-in keys: Spotify, Gemini and Google are typed in the app, so they are yours
+          CMFR_SPOTIFY_CLIENT_ID: ''
+          CMFR_GEMINI_KEY: ''
+          CMFR_GOOGLE_CLIENT_ID: ''
         run: bash ios/build.sh
-      - name: Bundled App Loader
-        run: |
-          python3 - ios/App/Loader/loader.wp2app ios/App/Loader/loader.json <<'PY' | tee -a "$GITHUB_STEP_SUMMARY"
-          import json, struct, sys
-          d = open(sys.argv[1], "rb").read(); j = json.load(open(sys.argv[2]))
-          v, crc = struct.unpack_from("<I", d, 32)[0], struct.unpack_from("<I", d, 48)[0]
-          print(f"### App Loader in this build\n\n`{j['tag']}` (released {j.get('published', '?')}): v{v}, crc `{crc:08x}`")
-          PY
       - uses: actions/upload-artifact@v4
         with:
-          name: CMFX-iOS
-          path: ios/dist/CMFX.ipa
+          name: CMFR-iOS
+          path: ios/dist/CMFR.ipa
           if-no-files-found: error
       - name: Release
         if: ${{ inputs.tag != '' }}
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release view "${{ inputs.tag }}" >/dev/null 2>&1 || gh release create "${{ inputs.tag }}" --draft --title "${{ inputs.tag }}" --notes ""
-          gh release upload "${{ inputs.tag }}" ios/dist/CMFX.ipa --clobber
+          gh release view "${{ inputs.tag }}" >/dev/null 2>&1 || gh release create "${{ inputs.tag }}" --draft --title "CMFR ${{ inputs.tag }}" --notes "Built by run ${{ github.run_number }} from ${{ github.sha }}, watch side from ${{ env.SDK_REPO }}@${{ env.SDK_REF }}."
+          gh release upload "${{ inputs.tag }}" ios/dist/CMFR.ipa watch-build/*.wp2app watch-build/apps.json watch-build/SHA256SUMS --clobber

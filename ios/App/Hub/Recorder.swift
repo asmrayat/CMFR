@@ -4,7 +4,7 @@ import HubKit
 import SwiftUI
 
 // The watch's Recorder (cmf-watch-sdk sdk/examples/recorder: YouTube Music's app as a voice recorder). A recording
-// is voice typing that keeps the sound (Dictation: Files › On My iPhone › CMFX › Recordings, an .m4a and its words);
+// is voice typing that keeps the sound (Dictation: Files › On My iPhone › CMFR › Recordings, an .m4a and its words);
 // History lists them here, newest first, and one plays on the watch's speaker as a song does: the same stream, the
 // same ~7 s buffer on the watch, previous and next, seeking on the ring.
 
@@ -74,12 +74,12 @@ struct RecorderPage: View {
         PageScroll(title: "Recorder") {
             VStack(alignment: .leading, spacing: 14) {
                 CardHeader(symbol: "waveform.circle.fill", color: .red, title: "Recordings on this iPhone",
-                           detail: "Files › On My iPhone › CMFX › Recordings: each an .m4a, with its words beside it")
+                           detail: "Files › On My iPhone › CMFR › Recordings: each an .m4a, with its words beside it")
             }
             .glassCard()
             VStack(alignment: .leading, spacing: 8) {
                 Text("On the watch").font(.headline)
-                Text("Tap the red button to record; the words appear as you speak, and the recording is saved here. History lists them, newest first: tap one to hear it on the watch's speaker, with previous and next, the ring to seek and the crown for the volume. Keep CMFX running.")
+                Text("Tap the red button to record; the words appear as you speak, and the recording is saved here. History lists them, newest first: tap one to hear it on the watch's speaker, with previous and next, the ring to seek and the crown for the volume. Keep CMFR running.")
                     .font(.footnote).foregroundStyle(.secondary)
             }
             .glassCard()

@@ -1,5 +1,5 @@
 #!/bin/bash
-# WABridge.xcframework (whatsmeow for CMFX) with gomobile: iOS arm64 only, stripped. Needs Go (go.mod's version)
+# WABridge.xcframework (whatsmeow for CMFR) with gomobile: iOS arm64 only, stripped. Needs Go (go.mod's version)
 # and gomobile/gobind at go.mod's golang.org/x/mobile; the Build iOS workflow installs both.
 set -euo pipefail
 cd "$(dirname "$0")"

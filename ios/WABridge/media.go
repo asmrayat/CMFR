@@ -27,7 +27,7 @@ func Media(jid, id string) ([]byte, error) {
 	}
 	raw, fromMe, sender := own.mediaInfo(jid, id)
 	if len(raw) == 0 {
-		return nil, errors.New("this picture came before CMFX kept pictures")
+		return nil, errors.New("this picture came before CMFR kept pictures")
 	}
 	var whole waE2E.Message
 	if err := proto.Unmarshal(raw, &whole); err != nil {

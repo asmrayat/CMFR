@@ -2,7 +2,7 @@ import Foundation
 import UIKit
 import WireKit
 
-// CMFX's phone side of the watch apps (cmf-watch-sdk sdk/examples): each app's messages go to its service here,
+// CMFR's phone side of the watch apps (cmf-watch-sdk sdk/examples): each app's messages go to its service here,
 // by the app's name in the loader. RPCListener's link wakes the app (BLE notify) when a watch app talks, and a
 // service only works while its app is open on the watch, or while the user does something here (Mail alone checks
 // the inbox each minute, and only while Mail is open on the watch).
@@ -145,21 +145,21 @@ enum Secrets {
         let v = (Bundle.main.object(forInfoDictionaryKey: k) as? String ?? "").trimmingCharacters(in: .whitespaces)
         return v.hasPrefix("$(") ? "" : v
     }
-    static var spotifyBuilt: Bool { !built("CMFXSpotifyClientID").isEmpty }
-    static var geminiBuilt: Bool { !built("CMFXGeminiKey").isEmpty }
-    static var googleBuilt: Bool { !built("CMFXGoogleClientID").isEmpty }
+    static var spotifyBuilt: Bool { !built("CMFRSpotifyClientID").isEmpty }
+    static var geminiBuilt: Bool { !built("CMFRGeminiKey").isEmpty }
+    static var googleBuilt: Bool { !built("CMFRGoogleClientID").isEmpty }
 
     static var spotifyClient: String {
-        get { (Keychain.get("spotify-client")).flatMap { $0.isEmpty ? nil : $0 } ?? built("CMFXSpotifyClientID") }
+        get { (Keychain.get("spotify-client")).flatMap { $0.isEmpty ? nil : $0 } ?? built("CMFRSpotifyClientID") }
         set { Keychain.set("spotify-client", newValue.isEmpty ? nil : newValue) }
     }
     static var geminiKey: String {
-        get { (Keychain.get("gemini-key")).flatMap { $0.isEmpty ? nil : $0 } ?? built("CMFXGeminiKey") }
+        get { (Keychain.get("gemini-key")).flatMap { $0.isEmpty ? nil : $0 } ?? built("CMFRGeminiKey") }
         set { Keychain.set("gemini-key", newValue.isEmpty ? nil : newValue) }
     }
     /// A Google Cloud OAuth client of type iOS (Gmail).
     static var googleClient: String {
-        get { (Keychain.get("google-client")).flatMap { $0.isEmpty ? nil : $0 } ?? built("CMFXGoogleClientID") }
+        get { (Keychain.get("google-client")).flatMap { $0.isEmpty ? nil : $0 } ?? built("CMFRGoogleClientID") }
         set { Keychain.set("google-client", newValue.isEmpty ? nil : newValue) }
     }
 }

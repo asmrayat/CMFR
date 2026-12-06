@@ -125,12 +125,12 @@ enum MailKind: String, CaseIterable, Identifiable {
     }
 
     private func signInFirst(_ ask: ChatsProto.Ask) async throws {
-        let how = kind == .gmail ? "Sign in with Google in CMFX on the iPhone (Hub › Mail)."
-            : "Add your mail account in CMFX on the iPhone (Hub › Mail)."
+        let how = kind == .gmail ? "Sign in with Google in CMFR on the iPhone (Hub › Mail)."
+            : "Add your mail account in CMFR on the iPhone (Hub › Mail)."
         if case .open = ask {
             try await Hub.shared.send(Self.app, ChatsProto.chat(0, title: "Mail", [(false, 0, how)]))
         } else {
-            try await Hub.shared.send(Self.app, ChatsProto.list([.init(id: 0, name: "Sign in", preview: "In CMFX on the iPhone")]))
+            try await Hub.shared.send(Self.app, ChatsProto.list([.init(id: 0, name: "Sign in", preview: "In CMFR on the iPhone")]))
         }
     }
 

@@ -93,7 +93,7 @@ struct WatchApp: Identifiable {
         sending = true
         defer { sending = false }
         guard let loader = BundledLoader.package else {
-            status = String(localized: "This build of CMFX has no App Loader in it, so the order can't be sent.")
+            status = String(localized: "This build of CMFR has no App Loader in it, so the order can't be sent.")
             return
         }
         do {
@@ -106,7 +106,7 @@ struct WatchApp: Identifiable {
             // the menu holds the loader while it is open; tried again on the next read of the watch
             status = String(localized: "The Apps menu or an app is open on the watch. The order goes when you're back on the watch face and pull to refresh.")
         } catch OrderError.noTable {
-            status = String(localized: "The App Loader in this build of CMFX is older than the app order. The order stays on this phone for now.")
+            status = String(localized: "The App Loader in this build of CMFR is older than the app order. The order stays on this phone for now.")
         } catch {
             status = String(localized: "Couldn't send the order: \(error.localizedDescription)")
         }
@@ -375,7 +375,7 @@ struct AppsView: View {
                 .listRowInsets(EdgeInsets())
                 .listRowBackground(Color.clear)
             }
-            // the apps made for CMFX, in the IPA itself: no store needed
+            // the apps made for CMFR, in the IPA itself: no store needed
             if !editMode.isEditing { BundledAppsSection() }
             if loading {
                 Section {
@@ -672,7 +672,7 @@ struct AppView: View {
                     Text("Allow \(app.title) to access")
                 } footer: {
                     if caps.contains(where: { perms.grants(name)[$0] == true && !services.osAllowed($0) }) {
-                        Text("Some of these are off for CMFX in iOS Settings. [Open Settings](app-settings:)\n")
+                        Text("Some of these are off for CMFR in iOS Settings. [Open Settings](app-settings:)\n")
                     }
                     Text("Anyone nearby with a Bluetooth scanner could read what goes to the watch, location included (rounded to about 10 km).")
                 }
@@ -810,7 +810,7 @@ struct HeadersView: View {
     }
 }
 
-/// The watch apps that came with this build of CMFX: CI puts the newest cmf-watch-sdk apps release in the app
+/// The watch apps that came with this build of CMFR: CI puts the newest cmf-watch-sdk apps release in the app
 /// (ios/fetch-apps.sh), App/WatchApps/<crate>.wp2app with apps.json listing them. Installed from the Apps page
 /// without fmc.tools.
 @MainActor @Observable final class BundledApps {
@@ -874,7 +874,7 @@ struct HeadersView: View {
     }
 }
 
-/// The Apps page's section of the apps bundled with CMFX: Install, Update or Installed each, and Install all.
+/// The Apps page's section of the apps bundled with CMFR: Install, Update or Installed each, and Install all.
 struct BundledAppsSection: View {
     @Environment(WatchModel.self) private var watch
     private var bundled = BundledApps.shared
@@ -921,14 +921,14 @@ struct BundledAppsSection: View {
                     .disabled(loader?.loader == nil || bundled.installingAll)
                 }
             } header: {
-                Text("Bundled with CMFX")
+                Text("Bundled with CMFR")
             } footer: {
                 if loader == nil {
                     Text("Connect on the Watch tab to install them.")
                 } else if loader?.loader == nil {
                     Text("Install the App Loader first: Watch tab › Firmware & App Loader.")
                 } else {
-                    Text("The watch apps made for CMFX, in this build. The watch should be on its watch face while they install; each takes up to a minute.")
+                    Text("The watch apps made for CMFR, in this build. The watch should be on its watch face while they install; each takes up to a minute.")
                 }
             }
             .alert("Couldn't install", isPresented: Binding { bundled.error != nil } set: { if !$0 { bundled.error = nil } }) {

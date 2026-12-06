@@ -669,30 +669,30 @@
         }
       }
     },
-    "Allow or deny it in CMFX." : {
+    "Allow or deny it in CMFR." : {
       "localizations" : {
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Разрешите или запретите в CMFX."
+            "value" : "Разрешите или запретите в CMFR."
           }
         },
         "uk" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Дозвольте або заборонте у CMFX."
+            "value" : "Дозвольте або заборонте у CMFR."
           }
         },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Permítelo o deniégalo en CMFX."
+            "value" : "Permítelo o deniégalo en CMFR."
           }
         },
         "hi" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "CMFX में इसे अनुमति दें या मना करें।"
+            "value" : "CMFR में इसे अनुमति दें या मना करें।"
           }
         }
       }
@@ -2520,33 +2520,33 @@
         }
       }
     },
-    "CMFX" : {
+    "CMFR" : {
       "shouldTranslate" : false
     },
-    "CMFX may not use Bluetooth. Allow it in Settings." : {
+    "CMFR may not use Bluetooth. Allow it in Settings." : {
       "localizations" : {
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "У CMFX нет доступа к Bluetooth. Разрешите его в Настройках."
+            "value" : "У CMFR нет доступа к Bluetooth. Разрешите его в Настройках."
           }
         },
         "uk" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "CMFX не має доступу до Bluetooth. Дозвольте його в Параметрах."
+            "value" : "CMFR не має доступу до Bluetooth. Дозвольте його в Параметрах."
           }
         },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "CMFX no tiene permiso para usar Bluetooth. Actívalo en Ajustes."
+            "value" : "CMFR no tiene permiso para usar Bluetooth. Actívalo en Ajustes."
           }
         },
         "hi" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "CMFX को Bluetooth की अनुमति नहीं है। सेटिंग्स में इसे अनुमति दें।"
+            "value" : "CMFR को Bluetooth की अनुमति नहीं है। सेटिंग्स में इसे अनुमति दें।"
           }
         }
       }
@@ -4629,30 +4629,30 @@
         }
       }
     },
-    "Some of these are off for CMFX in iOS Settings. [Open Settings](app-settings:)\n" : {
+    "Some of these are off for CMFR in iOS Settings. [Open Settings](app-settings:)\n" : {
       "localizations" : {
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Некоторые из них выключены для CMFX в настройках iOS. [Открыть настройки](app-settings:)\n"
+            "value" : "Некоторые из них выключены для CMFR в настройках iOS. [Открыть настройки](app-settings:)\n"
           }
         },
         "uk" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Деякі з них вимкнено для CMFX у параметрах iOS. [Відкрити параметри](app-settings:)\n"
+            "value" : "Деякі з них вимкнено для CMFR у параметрах iOS. [Відкрити параметри](app-settings:)\n"
           }
         },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Algunos están desactivados para CMFX en Ajustes de iOS. [Abrir Ajustes](app-settings:)\n"
+            "value" : "Algunos están desactivados para CMFR en Ajustes de iOS. [Abrir Ajustes](app-settings:)\n"
           }
         },
         "hi" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "इनमें से कुछ CMFX के लिए iOS सेटिंग्स में बंद हैं। [सेटिंग्स खोलें](app-settings:)\n"
+            "value" : "इनमें से कुछ CMFR के लिए iOS सेटिंग्स में बंद हैं। [सेटिंग्स खोलें](app-settings:)\n"
           }
         }
       }

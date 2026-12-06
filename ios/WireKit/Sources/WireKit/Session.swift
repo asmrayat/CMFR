@@ -131,7 +131,7 @@ public actor KSession: Channel {
         try await send(data, slot: 0xFF)
     }
 
-    /// One message to the app in `slot` only (CMFX): `WireError.noApp` when another app runs, so a phone service
+    /// One message to the app in `slot` only (CMFR): `WireError.noApp` when another app runs, so a phone service
     /// never feeds an app that is not its own. 0xFF: whichever app runs.
     public func send(_ data: Data, slot: UInt8) async throws {
         let deadline = ContinuousClock.now + .seconds(10)

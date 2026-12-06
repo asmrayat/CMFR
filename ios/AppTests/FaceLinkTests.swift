@@ -1,6 +1,6 @@
 import Foundation
 import Testing
-@testable import CMFX
+@testable import CMFR
 
 struct FaceLinkTests {
     @Test(arguments: [

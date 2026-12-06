@@ -1,4 +1,4 @@
-// TwinDesk's look and theme engine (GPL-3.0, same owner), for CMFX: glass cards, accents, backdrop, appearance.
+// TwinDesk's look and theme engine (GPL-3.0, same owner), for CMFR: glass cards, accents, backdrop, appearance.
 // The default accent is Nothing red.
 // TwinDesk — Copyright (C) 2026 inukaasith. GPL-3.0, see LICENSE.
 // Liquid Glass on iOS 26, frosted material before it: one set of modifiers for every page.
@@ -179,7 +179,7 @@ struct AppMark: View {
         Image("Mark").resizable().interpolation(.high).frame(width: size, height: size)
             .clipShape(RoundedRectangle(cornerRadius: size * 0.225, style: .continuous))
             .shadow(color: .black.opacity(0.25), radius: size * 0.12, y: size * 0.05)
-            .accessibilityLabel("CMFX")
+            .accessibilityLabel("CMFR")
     }
 }
 
@@ -471,7 +471,7 @@ private struct PageWidth: ViewModifier {
     }
 }
 
-/// TwinDesk's strings go through tr(); CMFX is English for now.
+/// TwinDesk's strings go through tr(); CMFR is English for now.
 func tr(_ text: String, _ vars: [String: Any] = [:]) -> String {
     var out = text
     for (k, v) in vars { out = out.replacingOccurrences(of: "{\(k)}", with: "\(v)") }

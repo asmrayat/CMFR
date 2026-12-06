@@ -2,7 +2,7 @@ import CryptoKit
 import Foundation
 import JavaScriptCore
 
-// Signed-in YouTube (with the cookies of the sign-in page in CMFX): the clients that take an account give stream
+// Signed-in YouTube (with the cookies of the sign-in page in CMFR): the clients that take an account give stream
 // URLs locked by YouTube's player JavaScript (the `s` signature and the `n` parameter). yt-dlp's solver
 // (yt-dlp-ejs: lib.min.js + core.min.js, Unlicense / MIT / ISC, bundled in the app) finds those functions in the
 // player and runs them, here in JavaScriptCore, the way yt-dlp runs it in deno or node.

@@ -8,7 +8,7 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "CMFX"
+            "value" : "CMFR"
           }
         }
       }
@@ -18,31 +18,31 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "CMFX connects to your watch to install watch faces and to read which apps are on it."
+            "value" : "CMFR connects to your watch to install watch faces and to read which apps are on it."
           }
         },
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "CMFX подключается к часам, чтобы устанавливать циферблаты и видеть, какие приложения на них есть."
+            "value" : "CMFR подключается к часам, чтобы устанавливать циферблаты и видеть, какие приложения на них есть."
           }
         },
         "uk" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "CMFX підключається до годинника, щоб установлювати циферблати й бачити, які застосунки на ньому є."
+            "value" : "CMFR підключається до годинника, щоб установлювати циферблати й бачити, які застосунки на ньому є."
           }
         },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "CMFX se conecta a tu reloj para instalar esferas y ver qué apps tiene."
+            "value" : "CMFR se conecta a tu reloj para instalar esferas y ver qué apps tiene."
           }
         },
         "hi" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "CMFX आपकी घड़ी से कनेक्ट होकर वॉच फ़ेस इंस्टॉल करता है और देखता है कि उस पर कौन-से ऐप हैं।"
+            "value" : "CMFR आपकी घड़ी से कनेक्ट होकर वॉच फ़ेस इंस्टॉल करता है और देखता है कि उस पर कौन-से ऐप हैं।"
           }
         }
       }

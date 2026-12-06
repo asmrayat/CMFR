@@ -1,6 +1,6 @@
 import Foundation
 import Testing
-@testable import CMFX
+@testable import CMFR
 
 /// Same cases as android CatalogQueryTest.kt.
 struct CatalogQueryTests {

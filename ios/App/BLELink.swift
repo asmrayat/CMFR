@@ -4,11 +4,11 @@ import WireKit
 // WireKit's Link over CoreBluetooth, on the link the phone already holds for Nothing X (cmf-watch-sdk
 // docs/abi-1.4.md, "Writing a host", steps 1–2). Everything runs on the main queue; one step waits at a time.
 // Background: `bluetooth-central` keeps the link and wakes the app on a notify (WakeProbe checks that it does).
-// The watch is shared with Nothing X (the system holds its link; this is CMFX's use of it), so:
+// The watch is shared with Nothing X (the system holds its link; this is CMFR's use of it), so:
 // - a drop (the watch walked away, restarted) asks for the watch again at once: a pending connect iOS keeps while
 //   the app is suspended, no timer; the notifies are subscribed again when it is back, then `onReconnect`.
 // - writes without response wait for room (`canSendWriteWithoutResponse`), in order, instead of being dropped.
-// - the RPC listener's link (`restore`) uses state restoration: iOS relaunches CMFX for a watch notify after it
+// - the RPC listener's link (`restore`) uses state restoration: iOS relaunches CMFR for a watch notify after it
 //   ended it for memory, and the restored link is taken up again.
 
 enum BLEError: LocalizedError {
@@ -16,7 +16,7 @@ enum BLEError: LocalizedError {
     var errorDescription: String? {
         switch self {
         case .off: String(localized: "Bluetooth is off.")
-        case .unauthorized: String(localized: "CMFX may not use Bluetooth. Allow it in Settings.")
+        case .unauthorized: String(localized: "CMFR may not use Bluetooth. Allow it in Settings.")
         case .noWatch: String(localized: "No watch connected. Open Nothing X and make sure the watch is connected.")
         case .missing: String(localized: "This watch does not offer the expected services.")
         case .failed(let m): m

@@ -7,7 +7,7 @@ import WireKit
 // every K reply, so INFO and MSG from both go one at a time through KLock. A watchface install stops it (the stock
 // session binds the watch) and starts it again after.
 // Its link stays: after a drop it waits on BLELink's pending reconnect (no timer), and CoreBluetooth state
-// restoration brings it back when iOS relaunches CMFX for the watch after ending it. A watch never seen: tried
+// restoration brings it back when iOS relaunches CMFR for the watch after ending it. A watch never seen: tried
 // again every 30 s while the app runs (10 min on stock firmware).
 // ponytail: what woke a restored launch arrives before the session is open and is lost; the watch app's next
 // message gets through.
@@ -51,7 +51,7 @@ actor KLock {
     private var wakes = 0
 
     /// CoreBluetooth state restoration: the listener's link only.
-    static let restoreID = "app.cmfx.watch"
+    static let restoreID = "app.cmfr.watch"
 
     private enum Ended { case stock, dropped, failed }
 
@@ -76,7 +76,7 @@ actor KLock {
         return link
     }
 
-    /// CMFX came to the front: costs nothing in the background (no timer). The listener registers with the watch
+    /// CMFR came to the front: costs nothing in the background (no timer). The listener registers with the watch
     /// again (one PING), which is what relaunching Nothing X used to do for it. Stuck: a loop that has not gone round
     /// in 40 s on screen (it goes round every 5 s, a request at most 30 s) starts again on the same link. Time
     /// suspended does not count: the loop sleeps with the app. Nothing while stopped on purpose (a watch face install).
@@ -101,7 +101,7 @@ actor KLock {
         }
     }
 
-    /// A new loop on the same link: a second central with the restore id would stop iOS waking CMFX for the watch
+    /// A new loop on the same link: a second central with the restore id would stop iOS waking CMFR for the watch
     /// (only a relaunch fixed that). The old loop's waiting step ends with an error and the loop with its task.
     private func restart() {
         task?.cancel()
@@ -162,7 +162,7 @@ actor KLock {
                 beat = .now
                 await runDueJobs(session)
                 // Nothing X talked (its bind changes the watch's session): register again, or the watch apps
-                // wait for the phone until CMFX is relaunched. Costs nothing while Nothing X is quiet.
+                // wait for the phone until CMFR is relaunched. Costs nothing while Nothing X is quiet.
                 if await session.takeForeign() {
                     do {
                         _ = try await withDeadline(.seconds(8)) { try await KLock.shared.run { try await session.ping() } }
@@ -230,7 +230,7 @@ actor KLock {
     }
 
     private func handle(_ message: Data, slot: Int, _ session: KSession) async {
-        // CMFX: the hub's watch apps (Spotify, Gemini, maps, navigation, photos) talk their own protocols
+        // CMFR: the hub's watch apps (Spotify, Gemini, maps, navigation, photos) talk their own protocols
         guard message.starts(with: rpcPrefix) else {
             if apps[slot] == nil, let state = try? await KLock.shared.run({ try await readLoader(session) }) {
                 apps = state.apps.mapValues(\.name)

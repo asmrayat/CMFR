@@ -133,7 +133,7 @@ import WireKit
         gen += 1
         let g = gen
         Task {
-            guard let here = await nav.here() else { return fail("Location is off for CMFX") }
+            guard let here = await nav.here() else { return fail("Location is off for CMFR") }
             let near = focus ?? here.coordinate
             // a town of that name far away too (Matara from Colombo): its own group after the places round us
             async let far = q == nil ? nil : self.town(q!, from: near)
@@ -349,7 +349,7 @@ import WireKit
             + tags.map { .init(name: "osm_tag", value: $0) } + layers.map { .init(name: "layer", value: $0) }
         var req = URLRequest(url: u.url!)
         req.timeoutInterval = 12
-        req.setValue("CMFX (watch maps)", forHTTPHeaderField: "User-Agent")
+        req.setValue("CMFR (watch maps)", forHTTPHeaderField: "User-Agent")
         guard let (data, _) = try? await URLSession.shared.data(for: req),
               let j = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
               let feats = j["features"] as? [[String: Any]] else { return [] }
@@ -407,7 +407,7 @@ import WireKit
         currentID = id
         gen += 1
         let g = gen
-        guard let here = await nav.here() else { return fail("Location is off for CMFX") }
+        guard let here = await nav.here() else { return fail("Location is off for CMFR") }
         let req = MKLocalSearch.Request()
         req.naturalLanguageQuery = q
         req.resultTypes = .address
@@ -595,7 +595,7 @@ import WireKit
     /// `wide`: zoomed far out (AtlasScene.wideScene); `far`: farther still (its far kind).
     private func homeMap(round: (Double, Double)?, id: UInt8 = 0, wide: Bool = false, far: Bool = false) async -> [Data]? {
         guard let here = await nav.here() else {
-            fail("Location is off for CMFX")
+            fail("Location is off for CMFR")
             return nil
         }
         // Maps opened again near where the last map round us was made: that map, from memory, at once (no tiles to
@@ -696,7 +696,7 @@ import WireKit
         func get(_ u: URL) async -> [String: Any]? {
             var r = URLRequest(url: u)
             r.timeoutInterval = 10
-            r.setValue("CMFX (watch maps)", forHTTPHeaderField: "User-Agent")
+            r.setValue("CMFR (watch maps)", forHTTPHeaderField: "User-Agent")
             guard let (d, _) = try? await URLSession.shared.data(for: r) else { return nil }
             return try? JSONSerialization.jsonObject(with: d) as? [String: Any]
         }
@@ -772,7 +772,7 @@ actor VectorTiles {
                     } else {
                         var req = URLRequest(url: url)
                         req.timeoutInterval = 20
-                        req.setValue("CMFX (watch maps)", forHTTPHeaderField: "User-Agent")
+                        req.setValue("CMFR (watch maps)", forHTTPHeaderField: "User-Agent")
                         let (d, resp) = try await URLSession.shared.data(for: req)
                         guard (resp as? HTTPURLResponse)?.statusCode == 200 else { throw URLError(.badServerResponse) }
                         if keep { try? d.write(to: file) }
@@ -801,7 +801,7 @@ actor VectorTiles {
         if let t = template, Date.now.timeIntervalSince(t.at) < 86400 { return t.url }
         var req = URLRequest(url: Self.tileJSON)
         req.timeoutInterval = 20
-        req.setValue("CMFX (watch maps)", forHTTPHeaderField: "User-Agent")
+        req.setValue("CMFR (watch maps)", forHTTPHeaderField: "User-Agent")
         let (d, _) = try await URLSession.shared.data(for: req)
         guard let j = try JSONSerialization.jsonObject(with: d) as? [String: Any], let url = (j["tiles"] as? [String])?.first
         else { throw URLError(.cannotParseResponse) }

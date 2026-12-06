@@ -136,7 +136,7 @@ import UIKit
             if fresh { try await Hub.shared.send(Self.app, chat(c)) }
             else { try await Hub.shared.send(Self.app, ChatsProto.quick(GeminiProto.prompts)) }
             guard !Secrets.geminiKey.isEmpty else {
-                try await Hub.shared.send(Self.app, s.feed("Add your Gemini API key in CMFX on the iPhone."))
+                try await Hub.shared.send(Self.app, s.feed("Add your Gemini API key in CMFR on the iPhone."))
                 return
             }
             var full = ""

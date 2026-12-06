@@ -6,7 +6,7 @@ import UIKit
 
 /// Voice typing and recordings from any watch app (HubKit VoiceProto): the watch's mic comes as ADPCM, iOS speech
 /// recognition writes it down (on this iPhone when it can), and the words go back as they come. A recording is also
-/// kept: Files › On My iPhone › CMFX › Recordings, an .m4a and the words beside it.
+/// kept: Files › On My iPhone › CMFR › Recordings, an .m4a and the words beside it.
 @MainActor final class Dictation {
     static let shared = Dictation()
 
@@ -73,10 +73,10 @@ import UIKit
         case .authorized: break
         case .notDetermined:
             Self.askPermission()
-            if !rec { return problem("Open CMFX once to allow speech recognition") }
+            if !rec { return problem("Open CMFR once to allow speech recognition") }
             return
         default:
-            if !rec { return problem("Speech recognition is off for CMFX in Settings") }
+            if !rec { return problem("Speech recognition is off for CMFR in Settings") }
             return
         }
         let recognizer = SFSpeechRecognizer(locale: Locale.current) ?? SFSpeechRecognizer(locale: Locale(identifier: "en-US"))

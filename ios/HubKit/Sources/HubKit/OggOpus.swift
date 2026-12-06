@@ -53,7 +53,7 @@ public enum OggOpus {
     public static func ogg(_ packets: [Data], inputRate: Int, length: Int, serial: UInt32 = 0x434D_4658) -> Data {
         var head = Data("OpusHead".utf8) + [1, 1]
         head += le(UInt16(preSkip)) + le(UInt32(inputRate)) + le(UInt16(0)) + [0]
-        let vendor = Data("CMFX".utf8)
+        let vendor = Data("CMFR".utf8)
         let tags = Data("OpusTags".utf8) + le(UInt32(vendor.count)) + vendor + le(UInt32(0))
         var out = Data()
         var seq: UInt32 = 0

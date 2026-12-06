@@ -1,15 +1,15 @@
 #!/bin/bash
-# The watch apps CMFX installs from its Apps page: the newest cmf-watch-sdk release with an `apps.json` asset
+# The watch apps CMFR installs from its Apps page: the newest cmf-watch-sdk release with an `apps.json` asset
 # (scripts/release-apps there), put in the app as App/WatchApps/<crate>.wp2app with apps.json listing them.
-# CMFX_APPS=dir uses local builds (apps.json and the packages) instead; CMFX_APPS_REPO picks another repository.
+# CMFR_APPS=dir uses local builds (apps.json and the packages) instead; CMFR_APPS_REPO picks another repository.
 set -euo pipefail
 cd "$(dirname "$0")"
-repo=${CMFX_APPS_REPO:-InukaAsith/cmf-watch-sdk}
+repo=${CMFR_APPS_REPO:-InukaAsith/cmf-watch-sdk}
 out=App/WatchApps
 rm -rf "$out"
 mkdir -p "$out"
-if [ -n "${CMFX_APPS:-}" ]; then
-    cp "$CMFX_APPS"/apps.json "$CMFX_APPS"/*.wp2app "$out/"
+if [ -n "${CMFR_APPS:-}" ]; then
+    cp "$CMFR_APPS"/apps.json "$CMFR_APPS"/*.wp2app "$out/"
 else
     auth=()
     [ -n "${GITHUB_TOKEN:-}" ] && auth=(-H "Authorization: Bearer $GITHUB_TOKEN")

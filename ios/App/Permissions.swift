@@ -77,7 +77,7 @@ import WireKit
         let n = UNMutableNotificationContent()
         n.title = write ? String(localized: "\(package) wants to read and change data on \(String(cap.dropFirst(5)))")
             : String(localized: "\(package) wants \(Self.label(cap))")
-        n.body = String(localized: "Allow or deny it in CMFX.")
+        n.body = String(localized: "Allow or deny it in CMFR.")
         n.userInfo = ["package": package]
         UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: "ask-\(package)-\(cap)", content: n,
                                                                     trigger: nil))

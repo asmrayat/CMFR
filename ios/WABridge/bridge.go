@@ -1,6 +1,6 @@
-// Package wabridge makes CMFX a WhatsApp linked device (like WhatsApp Web) with whatsmeow (go.mau.fi/whatsmeow,
+// Package wabridge makes CMFR a WhatsApp linked device (like WhatsApp Web) with whatsmeow (go.mau.fi/whatsmeow,
 // MPL-2.0), for the watch's WhatsApp app. Built for iOS with `gomobile bind`: its API is strings, ints, bools and
-// one callback interface. It connects only when CMFX asks (the watch talked) and keeps a small chat store of its
+// one callback interface. It connects only when CMFR asks (the watch talked) and keeps a small chat store of its
 // own, since whatsmeow keeps no history.
 package wabridge
 
@@ -105,7 +105,7 @@ func Open(dir string) error {
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return err
 	}
-	wastore.SetOSInfo("CMFX", [3]uint32{1, 0, 0})
+	wastore.SetOSInfo("CMFR", [3]uint32{1, 0, 0})
 	// a watch shows 12 chats of 12 messages: ask the phone for little history
 	h := wastore.DeviceProps.HistorySyncConfig
 	h.FullSyncDaysLimit = proto.Uint32(1)
@@ -524,7 +524,7 @@ func current() Listener {
 	return listener
 }
 
-// Watch: CMFX shows as online and asks for jid's online state (WhatsApp tells only those online themselves; while
+// Watch: CMFR shows as online and asks for jid's online state (WhatsApp tells only those online themselves; while
 // online, the phone's own WhatsApp may hold its notifications back, as with WhatsApp Web open). Unwatch ends it.
 func Watch(jid string) {
 	c := client()
@@ -549,7 +549,7 @@ func Unwatch() {
 	c.SendPresence(ctx, types.PresenceUnavailable)
 }
 
-// chatOf: the chat's JID as CMFX keys it (a phone number rather than a LID when known), "" for chats not shown
+// chatOf: the chat's JID as CMFR keys it (a phone number rather than a LID when known), "" for chats not shown
 // (status, broadcast lists, channels).
 // archived: jid (as chatOf gives it) is archived on WhatsApp, as whatsmeow's app state keeps it (under the phone
 // number, or the chat's LID).

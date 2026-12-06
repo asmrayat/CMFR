@@ -28,7 +28,7 @@ import WireKit
         .flatMap { try? JSONDecoder().decode([YTSong].self, from: $0) } ?? []
     private static var historyKey: String { "music-history-\(app)" }
 
-    /// The songs played since CMFX started, newest first: on top of the account's history until YouTube lists
+    /// The songs played since CMFR started, newest first: on top of the account's history until YouTube lists
     /// them itself (it takes a while), memory only.
     private var playedNow: [YTSong] = []
 
@@ -369,7 +369,7 @@ struct YouTubeMusicPage: View {
             SoundOptionsCard()
             VStack(alignment: .leading, spacing: 8) {
                 Text("On the watch").font(.headline)
-                Text("Search with the keyboard or the dial, tap a song: it plays on the watch, then its radio. Play and pause, previous and next, tap the ring to seek, the crown for the volume, Up next to jump ahead. The phone fetches each song and streams only its sound; keep CMFX running.")
+                Text("Search with the keyboard or the dial, tap a song: it plays on the watch, then its radio. Play and pause, previous and next, tap the ring to seek, the crown for the volume, Up next to jump ahead. The phone fetches each song and streams only its sound; keep CMFR running.")
                     .font(.footnote).foregroundStyle(.secondary)
             }
             .glassCard()
@@ -530,7 +530,7 @@ struct SpotifyPlayerPage: View {
             SoundOptionsCard()
             VStack(alignment: .leading, spacing: 8) {
                 Text("On the watch").font(.headline)
-                Text("Open Spotify, search with the keyboard or the dial, tap a song: it plays on the watch, then its radio. Spotify doesn't let other players stream its songs, so each one plays from YouTube Music (the same title and artist). Play and pause, previous and next, tap the ring to seek, the crown for the volume, Up next to jump ahead. Keep CMFX running.")
+                Text("Open Spotify, search with the keyboard or the dial, tap a song: it plays on the watch, then its radio. Spotify doesn't let other players stream its songs, so each one plays from YouTube Music (the same title and artist). Play and pause, previous and next, tap the ring to seek, the crown for the volume, Up next to jump ahead. Keep CMFR running.")
                     .font(.footnote).foregroundStyle(.secondary)
             }
             .glassCard()

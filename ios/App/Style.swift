@@ -7,7 +7,7 @@ import SwiftUI
 //   Capsule primary/secondary buttons, the welcome layout of the sign-in page, status colors.
 
 extension Color {
-    /// CMFX: the TwinDesk theme's accent (Nothing red unless picked in Settings), white on it.
+    /// CMFR: the TwinDesk theme's accent (Nothing red unless picked in Settings), white on it.
     static var fmcAccent: Color { TDColor.accent }
     static let fmcOnAccent = Color.white
     // Zeron Palette.success / warning / danger

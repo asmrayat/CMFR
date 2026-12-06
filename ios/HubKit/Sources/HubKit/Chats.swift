@@ -431,7 +431,7 @@ public enum MailText {
 
     /// A new Message-ID at the sender's domain.
     public static func newID(_ from: String) -> String {
-        let domain = address(from).split(separator: "@").last.map(String.init) ?? "cmfx.local"
+        let domain = address(from).split(separator: "@").last.map(String.init) ?? "cmfr.local"
         return "<\(UUID().uuidString.lowercased())@\(domain)>"
     }
 }

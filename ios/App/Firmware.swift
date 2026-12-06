@@ -6,7 +6,7 @@ import WireKit
 // publishes (`firmwares`, kind `patched`) and goes over the stock OTA (WireKit Ota.swift, as fmc.tools'
 // flashFirmware). The App Loader is the one bundled in this build (BundledLoader), installed over K.
 
-/// The App Loader that came with this build of CMFX: CI puts the newest `loader.wp2app` release of cmf-watch-sdk in
+/// The App Loader that came with this build of CMFR: CI puts the newest `loader.wp2app` release of cmf-watch-sdk in
 /// the app (ios/fetch-loader.sh), with `loader.json` saying which release it is.
 enum BundledLoader {
     struct Info: Decodable { var tag: String; var published: String?; var commit: String? }
@@ -249,7 +249,7 @@ struct FirmwareView: View {
                     }
                 }
             } header: {
-                Text("Bundled with CMFX")
+                Text("Bundled with CMFR")
             } footer: {
                 if let d = BundledLoader.info?.published {
                     Text("cmf-watch-sdk's loader, released \(d). It keeps your app order. The watch's apps stay installed.")

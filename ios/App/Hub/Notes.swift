@@ -3,7 +3,7 @@ import Foundation
 import HubKit
 
 // The watch's Notes app (the chats app in notes mode, cmf-watch-sdk sdk/examples/notes; hosts/inboxhost.py is the
-// reference): CMFX's own notes (a JSON file in Application Support; no iCloud, a sideloaded app has no
+// reference): CMFR's own notes (a JSON file in Application Support; no iCloud, a sideloaded app has no
 // entitlement for it) and Apple Reminders (EventKit). The watch's buttons: + starts a note (what is typed first is
 // its title), the ticked box a to-do list (a new Reminders list, its title typed first; what follows its to-dos),
 // the clock a reminder (into the default list; a time said in it, "at 5pm", "tomorrow 9am", sets its alert);
@@ -202,7 +202,7 @@ struct Note: Codable, Identifiable, Equatable {
                                   preview: Self.dueText(d) + " · " + (r.calendar?.title ?? "")))
             }
             if due.isEmpty, !allowed {
-                rows.append(.init(id: Self.newReminder, name: "Reminders", preview: "Allow them in CMFX on the iPhone"))
+                rows.append(.init(id: Self.newReminder, name: "Reminders", preview: "Allow them in CMFR on the iPhone"))
             }
         }
         await out(ChatsProto.list(rows) + (quick ? ChatsProto.quick(Self.quick) : []))
@@ -216,10 +216,10 @@ struct Note: Codable, Identifiable, Equatable {
         case .new: await out([ChatsProto.open(id, title: "New note")])
         case .newList:
             await out([ChatsProto.open(id, title: "New to-do list"),
-                       ChatsProto.message(0, allowed ? "Type its name, then the to-dos" : "Allow Reminders in CMFX on the iPhone")])
+                       ChatsProto.message(0, allowed ? "Type its name, then the to-dos" : "Allow Reminders in CMFR on the iPhone")])
         case .reminder:
             await out([ChatsProto.open(id, title: "Reminder"),
-                       ChatsProto.message(0, allowed ? "What, and when: \"Call mum at 5pm\"" : "Allow Reminders in CMFX on the iPhone")])
+                       ChatsProto.message(0, allowed ? "What, and when: \"Call mum at 5pm\"" : "Allow Reminders in CMFR on the iPhone")])
         case .note(let n):
             await out(ChatsProto.chat(id, title: n.title, n.lines.flatMap { ChatsProto.page($0) }.map { (false, ChatsProto.plain, $0) }))
         case .list(let cal):

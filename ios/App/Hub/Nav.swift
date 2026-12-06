@@ -224,7 +224,7 @@ import UIKit
         guard let here = await here() else {
             planFix = nil
             status = manager.authorizationStatus == .denied || manager.authorizationStatus == .restricted
-                ? "Location is off for CMFX: turn it on in Settings › CMFX › Location" : "Couldn't find where you are"
+                ? "Location is off for CMFR: turn it on in Settings › CMFR › Location" : "Couldn't find where you are"
             return false
         }
         planFix = here
@@ -396,7 +396,7 @@ import UIKit
             via.map { "\($0.longitude),\($0.latitude)" }.joined(separator: ";") + "?" + q)!
         var req = URLRequest(url: url)
         req.timeoutInterval = wait
-        req.setValue("CMFX (watch navigation)", forHTTPHeaderField: "User-Agent")
+        req.setValue("CMFR (watch navigation)", forHTTPHeaderField: "User-Agent")
         guard let (data, _) = try? await URLSession.shared.data(for: req),
               let j = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
               j["code"] as? String == "Ok", let routes = j["routes"] as? [[String: Any]], let r = routes.first,
@@ -500,7 +500,7 @@ import UIKit
             let url = URL(string: server + "/route/v1/driving/\(a.longitude),\(a.latitude);\(b.longitude),\(b.latitude)?overview=false")!
             var req = URLRequest(url: url)
             req.timeoutInterval = 15
-            req.setValue("CMFX (watch navigation)", forHTTPHeaderField: "User-Agent")
+            req.setValue("CMFR (watch navigation)", forHTTPHeaderField: "User-Agent")
             guard let (data, _) = try? await URLSession.shared.data(for: req),
                   let j = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { continue }
             guard j["code"] as? String == "Ok", let r = (j["routes"] as? [[String: Any]])?.first,

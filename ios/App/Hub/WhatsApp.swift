@@ -5,14 +5,14 @@ import UIKit
 import ImageIO
 import WABridge
 
-// The watch's WhatsApp app (the chats app; cmf-watch-sdk hosts/wahost.py is the reference). CMFX is a WhatsApp
+// The watch's WhatsApp app (the chats app; cmf-watch-sdk hosts/wahost.py is the reference). CMFR is a WhatsApp
 // linked device, like WhatsApp Web: whatsmeow (Go, MPL-2.0) built with gomobile as WABridge (ios/WABridge), its
 // session and a small chat store in Application Support/WhatsApp.
-// Battery: strictly on demand. It goes online only when the watch app talks (R, o, s; the BLE notify wakes CMFX),
-// and offline 60 s after the watch's last message once CMFX is in the background, when the background time runs
+// Battery: strictly on demand. It goes online only when the watch app talks (R, o, s; the BLE notify wakes CMFR),
+// and offline 60 s after the watch's last message once CMFR is in the background, when the background time runs
 // out, or at once when another watch app talks (the watch runs one at a time). No timers or polling while idle.
 // Keep chats up to date (a toggle, off by default): short catch-ups so the watch opens on fresh chats instead of
-// waiting for a long gap's offline messages. Only when CMFX is awake anyway (a watch BLE wake, another watch app)
+// waiting for a long gap's offline messages. Only when CMFR is awake anyway (a watch BLE wake, another watch app)
 // or iOS grants a background refresh (BGAppRefreshTask: iOS picks the time from battery and use), at most every
 // 15 minutes, never in Low Power Mode; online until WhatsApp says the offline messages are in (25 s at most), then
 // offline again.
@@ -88,7 +88,7 @@ private struct WAMsg: Decodable {
     }
     /// The last catch-up that got WhatsApp's offline messages in.
     private(set) var lastSync = UserDefaults.standard.object(forKey: "wa.lastSync") as? Date
-    static let refreshID = "app.cmfx.ios.whatsapp-sync"
+    static let refreshID = "app.cmfr.ios.whatsapp-sync"
     static let syncEvery: TimeInterval = 15 * 60
     private var catchingUp = false
     /// The last catch-up tried (done or not): the 15 minutes count from it, so a bad connection never retries
@@ -107,7 +107,7 @@ private struct WAMsg: Decodable {
     private var idleTask: Task<Void, Never>?
     private var bg: UIBackgroundTaskIdentifier = .invalid
     private var syncWaiters: [CheckedContinuation<Void, Never>] = []
-    /// The link page is on screen (online there while CMFX is in front).
+    /// The link page is on screen (online there while CMFR is in front).
     private var pageShown = false
 
     init() {
@@ -518,7 +518,7 @@ private struct WAMsg: Decodable {
     private func sendList(quick: Bool = false) async {
         var rows: [ChatsProto.Row] = []
         if !linked {
-            rows = [.init(id: Self.info, name: "WhatsApp", preview: "Link it in CMFX on the iPhone")]
+            rows = [.init(id: Self.info, name: "WhatsApp", preview: "Link it in CMFR on the iPhone")]
         } else {
             var new = ChatsProto.Row(id: Self.newChat, name: "New chat", preview: "Choose a contact")
             new.isNew = true
@@ -595,7 +595,7 @@ private struct WAMsg: Decodable {
         if id == Self.newChat, linked { return await sendPicker() }
         guard id != Self.info, let jid = ids.key(id) else {
             let text = linked ? "Your chats show here once WhatsApp is reachable." :
-                "Open CMFX on the iPhone › Hub › WhatsApp, and link it with a pairing code."
+                "Open CMFR on the iPhone › Hub › WhatsApp, and link it with a pairing code."
             return await out([ChatsProto.open(id, title: "WhatsApp"), ChatsProto.message(0, text)])
         }
         await out(opened(id, jid))

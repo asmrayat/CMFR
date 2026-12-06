@@ -205,7 +205,7 @@ struct SpotifyPage: View {
             YouTubeAccountCard()
             VStack(alignment: .leading, spacing: 8) {
                 Text("Setup, once").font(.headline)
-                Text("1. developer.spotify.com › Dashboard › Create app.\n2. Redirect URI: cmfx://spotify, API: Web API.\n3. Paste its Client ID here and sign in.\n\nOn the watch: play, pause, skip, volume with the crown, like, your playlists, search and play, add to a playlist, and the Spotify Connect device to play on.")
+                Text("1. developer.spotify.com › Dashboard › Create app.\n2. Redirect URI: cmfr://spotify, API: Web API.\n3. Paste its Client ID here and sign in.\n\nOn the watch: play, pause, skip, volume with the crown, like, your playlists, search and play, add to a playlist, and the Spotify Connect device to play on.")
                     .font(.footnote).foregroundStyle(.secondary)
             }
             .glassCard()
@@ -667,13 +667,13 @@ struct PhotosPage: View {
                 if p.access == .notDetermined {
                     Button("Allow access to all photos") { Task { await p.requestAccess() } }.primaryButton()
                 } else if !p.allowed {
-                    Text("Photo access is off. Turn on Full Access in Settings › CMFX › Photos.")
+                    Text("Photo access is off. Turn on Full Access in Settings › CMFR › Photos.")
                         .font(.footnote).foregroundStyle(.secondary)
                     Button("Open Settings") {
                         if let u = URL(string: UIApplication.openSettingsURLString) { UIApplication.shared.open(u) }
                     }.secondaryButton()
                 } else if p.access == .limited {
-                    Text("Limited access: only the photos you allowed show. Choose Full Access in Settings › CMFX › Photos for all of them.")
+                    Text("Limited access: only the photos you allowed show. Choose Full Access in Settings › CMFR › Photos for all of them.")
                         .font(.footnote).foregroundStyle(.secondary)
                 }
                 Text("Open Photos on the watch: a grid of thumbnails or a list of names (tap the heading). Tap one to open it; the crown goes to the next, a double tap zooms. Thumbnails are sent only as you scroll to them and stay on the watch.")
@@ -726,7 +726,7 @@ private struct GmailSettings: View {
         .glassCard()
         VStack(alignment: .leading, spacing: 8) {
             Text("Setup, once").font(.headline)
-            Text("1. console.cloud.google.com › a project › enable the Gmail API.\n2. OAuth consent screen: add yourself as a test user.\n3. Credentials › Create OAuth client ID › iOS, bundle ID app.cmfx.ios.\n4. Paste its Client ID here and sign in.\n\nOn the watch: your 11 newest inbox threads, the latest email of one as text (it is marked read), quick or typed replies, • Archive and • Mark unread. A new email buzzes the watch while Mail is open.")
+            Text("1. console.cloud.google.com › a project › enable the Gmail API.\n2. OAuth consent screen: add yourself as a test user.\n3. Credentials › Create OAuth client ID › iOS, bundle ID app.cmfr.ios.\n4. Paste its Client ID here and sign in.\n\nOn the watch: your 11 newest inbox threads, the latest email of one as text (it is marked read), quick or typed replies, • Archive and • Mark unread. A new email buzzes the watch while Mail is open.")
                 .font(.footnote).foregroundStyle(.secondary)
         }
         .glassCard()
@@ -830,7 +830,7 @@ struct NotesPage: View {
                 if n.access == .notDetermined {
                     Button("Allow access to Reminders") { Task { await n.requestAccess() } }.secondaryButton()
                 } else if !n.allowed {
-                    Text("Reminders access is off. Turn on Full Access in Settings › CMFX › Reminders.")
+                    Text("Reminders access is off. Turn on Full Access in Settings › CMFR › Reminders.")
                         .font(.footnote).foregroundStyle(.secondary)
                 }
                 Text("On the watch: New note (what you type first is its title), your notes, then your reminder lists. Tap a reminder to tick it; type to add a line or a reminder.")
@@ -930,7 +930,7 @@ struct WhatsAppPage: View {
         PageScroll(title: "WhatsApp") {
             VStack(alignment: .leading, spacing: 14) {
                 CardHeader(symbol: "message.fill", color: .green, title: w.linked ? "Linked as \(w.me.isEmpty ? "your account" : w.me)" : "Not linked",
-                           detail: w.linked ? connectionText : "CMFX becomes a linked device, like WhatsApp Web")
+                           detail: w.linked ? connectionText : "CMFR becomes a linked device, like WhatsApp Web")
                 if w.linked {
                     Button("Unlink", role: .destructive) { Task { await w.unlink() } }.secondaryButton()
                 } else if let code = w.code {
@@ -942,7 +942,7 @@ struct WhatsAppPage: View {
                         UIPasteboard.general.string = code.replacingOccurrences(of: "-", with: "")
                         copied = true
                     }.secondaryButton().frame(maxWidth: .infinity)
-                    Text("On the phone with your WhatsApp: WhatsApp › Settings › Linked devices › Link a device › Link with phone number instead, then type this code. It works for about 2 minutes; keep CMFX open until it says linked.")
+                    Text("On the phone with your WhatsApp: WhatsApp › Settings › Linked devices › Link a device › Link with phone number instead, then type this code. It works for about 2 minutes; keep CMFR open until it says linked.")
                         .font(.footnote).foregroundStyle(.secondary)
                     Button("Cancel") { w.cancelPairing() }.secondaryButton()
                 } else {
@@ -963,7 +963,7 @@ struct WhatsAppPage: View {
             if w.linked {
                 VStack(alignment: .leading, spacing: 8) {
                     Toggle("Keep chats up to date", isOn: $w.keepSynced)
-                    Text("So WhatsApp on the watch opens on your new messages instead of fetching them first (slow after a long time offline). CMFX catches up now and then, at most every 15 minutes: when it is awake for the watch anyway, or when iOS allows a background refresh. Each time it goes online for a few seconds and straight back offline. Never in Low Power Mode, no timers, nothing kept running.")
+                    Text("So WhatsApp on the watch opens on your new messages instead of fetching them first (slow after a long time offline). CMFR catches up now and then, at most every 15 minutes: when it is awake for the watch anyway, or when iOS allows a background refresh. Each time it goes online for a few seconds and straight back offline. Never in Low Power Mode, no timers, nothing kept running.")
                         .font(.footnote).foregroundStyle(.secondary)
                     if w.keepSynced, let t = w.lastSync {
                         Text("Last caught up \(t.formatted(.relative(presentation: .named)))")
@@ -974,9 +974,9 @@ struct WhatsAppPage: View {
             }
             VStack(alignment: .leading, spacing: 8) {
                 Text("On the watch").font(.headline)
-                Text("Open WhatsApp on the watch: your 12 newest chats and the last 12 messages of each. Reply with a quick reply or by typing; a new message buzzes the watch while the app is open. CMFX goes online only while the watch app is open and offline a minute after, so it costs no battery in between; the session and chats stay on this iPhone.")
+                Text("Open WhatsApp on the watch: your 12 newest chats and the last 12 messages of each. Reply with a quick reply or by typing; a new message buzzes the watch while the app is open. CMFR goes online only while the watch app is open and offline a minute after, so it costs no battery in between; the session and chats stay on this iPhone.")
                     .font(.footnote).foregroundStyle(.secondary)
-                Text("CMFX is an unofficial WhatsApp client (whatsmeow). That is against WhatsApp's terms; bans of linked devices are rare but possible. Use it at your own risk.")
+                Text("CMFR is an unofficial WhatsApp client (whatsmeow). That is against WhatsApp's terms; bans of linked devices are rare but possible. Use it at your own risk.")
                     .font(.footnote).foregroundStyle(.secondary)
             }
             .glassCard()
@@ -1011,11 +1011,11 @@ struct SettingsPage: View {
                     HStack(spacing: 12) {
                         AppMark(size: 44)
                         VStack(alignment: .leading) {
-                            Text("CMFX").font(.headline)
+                            Text("CMFR").font(.headline)
                             Text("For the CMF Watch Pro 2, next to Nothing X").font(.caption).foregroundStyle(.secondary)
                         }
                     }
-                    Text("Built on FMC Companion (MIT) and TwinDesk's look. No analytics.").font(.caption).foregroundStyle(.secondary)
+                    Text("Based on CMFX by InukaAsith (GPL-3.0), built on FMC Companion (MIT) and TwinDesk's look. No analytics.").font(.caption).foregroundStyle(.secondary)
                 }
                 .glassCard()
             }

@@ -37,7 +37,7 @@ struct Place: Identifiable, Hashable {
         }
         var req = URLRequest(url: c.url!)
         req.timeoutInterval = 12
-        req.setValue("CMFX (watch navigation)", forHTTPHeaderField: "User-Agent")
+        req.setValue("CMFR (watch navigation)", forHTTPHeaderField: "User-Agent")
         guard let (data, _) = try? await URLSession.shared.data(for: req),
               let j = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return [] }
         return (j["features"] as? [[String: Any]] ?? []).compactMap { f in

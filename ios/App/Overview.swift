@@ -1,6 +1,6 @@
 import SwiftUI
 
-// CMFX's start: the watch, Navigation and recent notes as cards, the other apps as icons. The bar holds Overview,
+// CMFR's start: the watch, Navigation and recent notes as cards, the other apps as icons. The bar holds Overview,
 // Navigation, Notes, Watch and Watch faces (FMC Companion's catalog, the one part of it kept).
 
 /// A feature: its page, look and one line of state.

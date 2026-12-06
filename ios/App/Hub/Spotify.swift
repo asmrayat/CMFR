@@ -5,14 +5,14 @@ import HubKit
 import UIKit
 
 // The watch's Spotify app (cmf-watch-sdk sdk/examples/spotify, hosts/spotihost.py is the reference). Sign-in is
-// PKCE with the user's own Spotify developer app (its client id typed in CMFX, redirect cmfx://spotify). Playback
+// PKCE with the user's own Spotify developer app (its client id typed in CMFR, redirect cmfr://spotify). Playback
 // control needs Premium; without it the watch shows what plays and says "Premium needed" for the rest. Output
 // devices are Spotify Connect's (iOS lets no app pick the system's audio route). Works only while the watch app
 // asks: no timers, no polling.
 
 @MainActor @Observable final class SpotifyService: NSObject, WatchService {
     static let app = "Spotify Control"
-    static let redirect = "cmfx://spotify"
+    static let redirect = "cmfr://spotify"
     static let scopes = "user-read-playback-state user-modify-playback-state user-read-currently-playing " +
         "user-library-read user-library-modify playlist-read-private playlist-read-collaborative " +
         "playlist-modify-private playlist-modify-public user-read-private user-read-recently-played"
@@ -388,7 +388,7 @@ import UIKit
         ]
         do {
             let url: URL = try await withCheckedThrowingContinuation { k in
-                let s = ASWebAuthenticationSession(url: c.url!, callbackURLScheme: "cmfx") { url, err in
+                let s = ASWebAuthenticationSession(url: c.url!, callbackURLScheme: "cmfr") { url, err in
                     if let url { k.resume(returning: url) } else { k.resume(throwing: err ?? HubError.notSignedIn) }
                 }
                 s.presentationContextProvider = self

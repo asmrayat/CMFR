@@ -2,12 +2,12 @@ import SwiftUI
 import WireKit
 
 @main
-struct CMFXApp: App {
+struct CMFRApp: App {
     @UIApplicationDelegateAdaptor private var delegate: AppDelegate
     @State private var account = Account()
     @State private var watch = WatchModel.shared
     @State private var catalog = Catalog()
-    /// CMFX opens on its Overview.
+    /// CMFR opens on its Overview.
     @State private var tab: RootTab = .overview
     /// FMC Companion's watch faces catalog, the one part of it kept: a sheet from Overview or More.
     @State private var faces = false
@@ -46,7 +46,7 @@ struct CMFXApp: App {
     }
 }
 
-/// CMFX's own features in the bar; the rest (and FMC Companion's watch faces) under More.
+/// CMFR's own features in the bar; the rest (and FMC Companion's watch faces) under More.
 enum RootTab: Hashable, CaseIterable {
     case overview, navigation, watch, faces, more
     var title: String {
@@ -149,7 +149,7 @@ private struct OwnTabBar: View {
     }
 }
 
-extension CMFXApp {
+extension CMFRApp {
     func open(_ url: URL) {
         guard let id = FaceLink.watchface(url) else { return }
         path = [id]

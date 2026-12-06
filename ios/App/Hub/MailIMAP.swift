@@ -83,7 +83,7 @@ final class MailSocket: @unchecked Sendable {
     let host: String, port: Int, security: Security
     var timeout: TimeInterval = 20
 
-    private let queue = DispatchQueue(label: "cmfx.mail.socket")
+    private let queue = DispatchQueue(label: "cmfr.mail.socket")
     private var conn: NWConnection?
     private var stream: URLSessionStreamTask?
 

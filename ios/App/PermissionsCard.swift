@@ -7,7 +7,7 @@ import UIKit
 import UserNotifications
 import WireKit
 
-/// Settings › Permissions: each iOS permission CMFX asks for, what it is for, how it stands (Allow, or iOS
+/// Settings › Permissions: each iOS permission CMFR asks for, what it is for, how it stands (Allow, or iOS
 /// Settings once refused), and the watch apps that use it: one not on the watch says so, with Install.
 @MainActor @Observable final class PhonePermissions: NSObject, CLLocationManagerDelegate {
     static let shared = PhonePermissions()
@@ -134,7 +134,7 @@ import WireKit
     /// The iOS prompt (only while not asked yet: after that iOS shows it no more, the Settings app changes it).
     func ask(_ k: Kind) async {
         switch k {
-        case .bluetooth: break // asked when CMFX first looks for the watch
+        case .bluetooth: break // asked when CMFR first looks for the watch
         case .location: location.requestWhenInUseAuthorization()
         case .photos: await Hub.shared.photos.requestAccess()
         case .reminders: await Hub.shared.notes.requestAccess()
@@ -206,8 +206,8 @@ struct PermissionsCard: View {
         }
     }
 
-    /// The store's apps on the watch (not CMFX's own): each allowed this one or not. They say "Enable in FMC
-    /// Companion" (their own words: CMFX answers for FMC Companion) until it is allowed here.
+    /// The store's apps on the watch (not CMFR's own): each allowed this one or not. They say "Enable in FMC
+    /// Companion" (their own words: CMFR answers for FMC Companion) until it is allowed here.
     @ViewBuilder private func storeApps(_ cap: String) -> some View {
         let ours = Set(bundled.all.map(\.name))
         let names = Set((watch.listedLoader?.apps.values.map(\.name) ?? []).filter { !ours.contains($0) })
@@ -238,12 +238,12 @@ struct PermissionsCard: View {
                     .padding(.leading, 70)
                 }
             }
-            Text("Store apps say \u{201C}Enable in FMC Companion\u{201D}: CMFX answers for it. Allow them here, then open the app on the watch again.")
+            Text("Store apps say \u{201C}Enable in FMC Companion\u{201D}: CMFR answers for it. Allow them here, then open the app on the watch again.")
                 .font(.caption2).foregroundStyle(.secondary).padding(.leading, 42)
         }
     }
 
-    /// A watch app that uses the permission: on the watch, or not (Install, when this build of CMFX has it).
+    /// A watch app that uses the permission: on the watch, or not (Install, when this build of CMFR has it).
     @ViewBuilder private func appLine(_ name: String) -> some View {
         let loader = watch.listedLoader
         let on = loader?.apps.values.contains { $0.name == name } ?? false

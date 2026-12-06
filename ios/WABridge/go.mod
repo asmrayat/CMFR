@@ -1,4 +1,4 @@
-module cmfx/wabridge
+module cmfr/wabridge
 
 go 1.26.0
 
