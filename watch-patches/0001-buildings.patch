@@ -22,11 +22,15 @@ index 8e7d483..11d8ed6 100644
      feats.append(("label", sc.WATER_NAME, (500, -450), "Beira Lake", 1))
      feats.append(("label", sc.PLACE, (-700, 600), "Cinnamon Gardens", 1))
 diff --git a/hosts/atlasscene.py b/hosts/atlasscene.py
-index de9531d..e971379 100644
+index de9531d..de64a13 100644
 --- a/hosts/atlasscene.py
 +++ b/hosts/atlasscene.py
-@@ -11,7 +11,7 @@ import argparse, gzip, json, math, pathlib, struct, urllib.request
- CAP = 30 * 1024
+@@ -8,10 +8,10 @@ Tiles are cached in runs/vtiles (OpenFreeMap: no key, no limit; still one at a t
+ """
+ import argparse, gzip, json, math, pathlib, struct, urllib.request
+ 
+-CAP = 30 * 1024
++CAP = 29 * 1024  # CMF Map: the watch's Maps keeps 29 KiB (atlas main.rs SCENE_CAP)
  MAX_RING = 512
  AREA, LINE, NAME, LABEL = 0x10, 0x20, 0x30, 0x40
 -WATER, PARK = 0, 1
@@ -73,6 +77,21 @@ index de9531d..e971379 100644
                  full = True
                  continue
              out += rec
+diff --git a/sdk/examples/atlas/src/main.rs b/sdk/examples/atlas/src/main.rs
+index dedd49f..a897aef 100644
+--- a/sdk/examples/atlas/src/main.rs
++++ b/sdk/examples/atlas/src/main.rs
+@@ -6,7 +6,9 @@
+ //! Maps: search, place, route (drive, bike, walk), check the road step by step, navigate (proto.rs).
+ 
+ /// The scene buffer (scene.rs).
+-pub const SCENE_CAP: usize = 30 * 1024;
++// CMF Map: 1 KB less than CMFX's 30 KB, room in the 128 KiB image for drawing buildings (render.rs); the phone's
++// AtlasScene.cap is 29 KiB - 512 to match
++pub const SCENE_CAP: usize = 29 * 1024;
+ 
+ #[allow(dead_code)]
+ mod proto;
 diff --git a/sdk/examples/atlas/src/render.rs b/sdk/examples/atlas/src/render.rs
 index 3a75656..3f5996b 100644
 --- a/sdk/examples/atlas/src/render.rs
