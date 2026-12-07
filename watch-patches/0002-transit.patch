@@ -1,9 +1,9 @@
 diff --git a/hosts/transithost.py b/hosts/transithost.py
 new file mode 100644
-index 0000000..578b589
+index 0000000..156c755
 --- /dev/null
 +++ b/hosts/transithost.py
-@@ -0,0 +1,82 @@
+@@ -0,0 +1,93 @@
 +"""Stand-in for CMF Map's Transit service (examples/transit/src/model.rs has the protocol): two saved places and
 +three made-up London routes timed from now, with live departures, for the simulator.
 +
@@ -14,7 +14,10 @@ index 0000000..578b589
 +sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1] / "src"))
 +from wp2apps.channel import SimChannel, send_when_open  # noqa: E402
 +
-+PLACES = ["Home", "Uni (GCU London)"]
++SAVED = [("Home", ""), ("Uni (GCU London)", "")]
++FOUND = [("King's Cross St. Pancras", "Euston Road, London N1"), ("King's Cross", "London Borough of Camden"),
++         ("Kings Cross Road", "London WC1X")]
++PLACES = list(SAVED)
 +BUS, BAKERLOO, JUBILEE, WALK = "DC241F", "B36305", "A0A5A9", "8E8E93"
 +
 +
@@ -42,7 +45,7 @@ index 0000000..578b589
 +    await ch.send(("E" + "Finding routes…").encode())
 +    await asyncio.sleep(0.6)
 +    rs, t = routes(datetime.datetime.now())
-+    await ch.send(f"J{len(rs)}\t{PLACES[i]}".encode())
++    await ch.send(f"J{len(rs)}\t{PLACES[i][0]}".encode())
 +    for k, (mins, inn, legs, steps, _) in enumerate(rs):
 +        start = (t + inn) % 1440
 +        legs_s = "\t".join(f"{kd}{c}{lab}" for kd, c, lab in legs)
@@ -52,6 +55,8 @@ index 0000000..578b589
 +            m_ = f"s{k}\t{n}\t{kd}{c}\t{m}\t{(start + at) % 1440}\t{title}\t{detail}".encode()
 +            assert len(m_) <= 128, m_
 +            await ch.send(m_)
++    for k in range(len(rs)):
++        await live(ch, k)
 +
 +
 +async def live(ch, k):
@@ -71,10 +76,16 @@ index 0000000..578b589
 +        while True:
 +            m = (await ch.recv()).data
 +            print("watch:", m, flush=True)
-+            if m == b"R":
-+                await ch.send(f"P{len(PLACES)}".encode())
-+                for i, p in enumerate(PLACES):
-+                    await ch.send(f"p{i}\t{p}".encode())
++            if m == b"R" or m[:1] == b"Q":
++                global PLACES
++                PLACES = list(SAVED) if m == b"R" else list(FOUND)
++                if m[:1] == b"Q":
++                    await ch.send(("E" + "Searching\u2026").encode())
++                    await asyncio.sleep(0.5)
++                title = "Where to?" if m == b"R" else m[1:].decode()
++                await ch.send(f"P{len(PLACES)}\t{title}".encode())
++                for i, (p, d) in enumerate(PLACES):
++                    await ch.send(f"p{i}\t{p}\t{d}".encode())
 +            elif m[:1] == b"J":
 +                last = int(m[1:])
 +                await plan(ch, last)
@@ -161,16 +172,17 @@ index 0000000..97616c4
 +</svg>
 diff --git a/sdk/examples/transit/src/app.rs b/sdk/examples/transit/src/app.rs
 new file mode 100644
-index 0000000..2685f12
+index 0000000..cff5e66
 --- /dev/null
 +++ b/sdk/examples/transit/src/app.rs
-@@ -0,0 +1,607 @@
+@@ -0,0 +1,703 @@
 +//! The screens: places, routes to one, the steps of one route.
 +
 +use crate::model::{live_mins, mins_until, Effect, Model, NONE};
 +use cmf_wp2_app::{Api, BUTTON, CROWN, MESSAGE, MSG_MAX, PAUSE, RESUME, TOUCH_DOWN};
 +use cmf_wp2_ui::ask::Ask;
 +use cmf_wp2_ui::color::{rgb565, Rgb, BLACK};
++use cmf_wp2_ui::dictate::{self, Dictate, Out as Voice};
 +use cmf_wp2_ui::draw::{disc, line, rrect};
 +use cmf_wp2_ui::font;
 +use cmf_wp2_ui::geom::chord;
@@ -191,9 +203,13 @@ index 0000000..2685f12
 +/// place icons, by index
 +const DOTS: [Rgb; 4] = [Rgb(0x30, 0xD1, 0x58), Rgb(0x0A, 0x84, 0xFF), Rgb(0xFF, 0x9F, 0x0A), Rgb(0xBF, 0x5A, 0xF2)];
 +
++/// "Say where to": the voice button's top, height, half width
++const MIC_Y: i32 = 78;
++const MIC_H: i32 = 46;
++const MIC_W: i32 = 112;
 +/// places: first row, pitch, card height, rows on screen
-+const P_Y: i32 = 110;
-+const P_PITCH: i32 = 68;
++const P_Y: i32 = 136;
++const P_PITCH: i32 = 66;
 +const P_H: i32 = 58;
 +const P_ROWS: usize = 4;
 +/// routes
@@ -275,8 +291,12 @@ index 0000000..2685f12
 +    motor: Motor,
 +    /// the last ask, sent again till the phone answers
 +    ask: Ask,
-+    req: [u8; 4],
++    req: [u8; 128],
 +    n_req: usize,
++    /// voice typing the destination
++    dict: &'static mut Dictate,
++    /// the list is what a search found (back: the saved places again)
++    searched: bool,
 +    /// when to draw (a burst of messages settling), when last drawn, last asked, last touched
 +    due: Option<u32>,
 +    drawn_at: u32,
@@ -297,8 +317,10 @@ index 0000000..2685f12
 +        top: 0,
 +        motor: Motor::new(api),
 +        ask: Ask::new(now, 0),
-+        req: [0; 4],
++        req: [0; 128],
 +        n_req: 0,
++        dict: dictate::kept(),
++        searched: false,
 +        due: None,
 +        drawn_at: now,
 +        asked_at: now,
@@ -314,8 +336,12 @@ index 0000000..2685f12
 +        let tick = live.then(|| TICK_MS.saturating_sub(now.wrapping_sub(ui.drawn_at)));
 +        let settle = ui.due.map(|t| t.wrapping_sub(now).min(SETTLE_MS));
 +        let w = [ui.motor.wait(), ui.ask.wait(now), tick, settle].into_iter().flatten().min().unwrap_or(u32::MAX);
-+        let e = api.event(w);
++        let e = api.event(ui.dict.wait_ms(w));
 +        ui.motor.update();
++        if ui.dict.active() {
++            let o = ui.dict.tick(api);
++            ui.voice(o);
++        }
 +        let now = api.now();
 +        if ui.ask.due(now) {
 +            ui.resend();
@@ -332,6 +358,11 @@ index 0000000..2685f12
 +        match e.kind {
 +            MESSAGE => {
 +                while let Some(m) = api.recv(&mut msg) {
++                    // the words heard (voice typing)
++                    if let Some(o) = ui.dict.message(m) {
++                        ui.voice(o);
++                        continue;
++                    }
 +                    let fx = model().apply(m, now);
 +                    // only an answer stops the asking (not a host's hello)
 +                    if fx != Effect::Nothing {
@@ -341,12 +372,21 @@ index 0000000..2685f12
 +                }
 +                ui.due.get_or_insert(now.wrapping_add(SETTLE_MS));
 +            }
++            BUTTON if ui.dict.active() => {
++                let o = ui.dict.cancel(api);
++                ui.voice(o);
++            }
 +            BUTTON => {
 +                ui.motor.play(haptic::TICK);
 +                match ui.screen {
 +                    Screen::Steps(_) => ui.go(Screen::Routes),
-+                    Screen::Routes => {
-+                        ui.go(Screen::Places);
++                    // back to the list it came from (what was found stays)
++                    Screen::Routes => ui.go(Screen::Places),
++                    Screen::Places if ui.searched => {
++                        ui.searched = false;
++                        model().n_places = 0;
++                        model().have_places = false;
++                        model().title.set(b"");
 +                        ui.request(b"R");
 +                    }
 +                    Screen::Places => {
@@ -362,12 +402,20 @@ index 0000000..2685f12
 +                    ui.draw();
 +                }
 +            }
++            TOUCH_DOWN if ui.dict.active() => {
++                let o = ui.dict.tap(api, e.x as i32, e.y as i32);
++                ui.voice(o);
++            }
 +            TOUCH_DOWN => {
 +                ui.touched_at = now;
 +                ui.tap(e.x as i32, e.y as i32);
 +            }
 +            PAUSE => {
 +                ui.motor.off();
++                if ui.dict.active() {
++                    let o = ui.dict.cancel(api);
++                    ui.voice(o);
++                }
 +                loop {
 +                    match api.event(u32::MAX) {
 +                        Some(e) if e.kind == RESUME => break,
@@ -395,6 +443,32 @@ index 0000000..2685f12
 +        self.asked_at = now;
 +        self.ask = Ask::new(now, 8);
 +        let _ = self.api.send(&self.req[..n]);
++    }
++
++    /// What voice typing did: its screen again, or the words said: a search for them.
++    fn voice(&mut self, o: Voice) {
++        match o {
++            Voice::None => {}
++            Voice::Redraw | Voice::Cancel => self.draw(),
++            Voice::Done => {
++                let t = self.dict.text().trim().trim_end_matches('.');
++                if !t.is_empty() {
++                    let m = model();
++                    m.n_places = 0;
++                    m.title.set(t.as_bytes());
++                    m.status.set("Searching\u{2026}".as_bytes());
++                    self.searched = true;
++                    self.top = 0;
++                    let mut q = [0u8; 121];
++                    q[0] = b'Q';
++                    let t = cmf_wp2_ui::text::fit(t.as_bytes(), 120);
++                    let n = 1 + t.len();
++                    q[1..n].copy_from_slice(t.as_bytes());
++                    self.request(&q[..n]);
++                }
++                self.draw();
++            }
++        }
 +    }
 +
 +    fn resend(&mut self) {
@@ -427,6 +501,9 @@ index 0000000..2685f12
 +                self.go(Screen::Routes);
 +            } else if self.screen == Screen::Routes {
 +                self.top = 0;
++            } else {
++                // planned on the phone: show them
++                self.go(Screen::Routes);
 +            }
 +        }
 +    }
@@ -452,7 +529,7 @@ index 0000000..2685f12
 +        moved
 +    }
 +
-+    fn tap(&mut self, _x: i32, y: i32) {
++    fn tap(&mut self, x: i32, y: i32) {
 +        let m = model();
 +        let row = |y0: i32, pitch: i32, h: i32| -> Option<usize> {
 +            let d = y - y0;
@@ -460,6 +537,12 @@ index 0000000..2685f12
 +        };
 +        match self.screen {
 +            Screen::Places => {
++                if (MIC_Y - 8..MIC_Y + MIC_H + 4).contains(&y) && (x - C).abs() < MIC_W + 10 {
++                    self.motor.play(haptic::TICK);
++                    self.dict.start(self.api, false);
++                    self.draw();
++                    return;
++                }
 +                let Some(r) = row(P_Y, P_PITCH, P_H) else { return };
 +                let i = self.top + r;
 +                if r >= P_ROWS || i >= m.n_places {
@@ -507,6 +590,13 @@ index 0000000..2685f12
 +
 +    fn draw(&mut self) {
 +        let mut s = self.api;
++        if self.dict.active() {
++            self.dict.draw(&mut s);
++            self.api.show();
++            self.due = None;
++            self.drawn_at = self.api.now();
++            return;
++        }
 +        Surface::rect(&mut s, 0, 0, SIZE, SIZE, 0);
 +        match self.screen {
 +            Screen::Places => self.draw_places(&mut s),
@@ -520,17 +610,23 @@ index 0000000..2685f12
 +
 +    fn draw_places(&self, s: &mut impl Surface) {
 +        let m = model();
-+        font::centre(s, C, 42, "Transit", WHITE);
-+        font::centre(s, C, 68, "Where to?", GREY);
++        let title = if m.title.is_empty() { "Where to?" } else { m.title.get() };
++        header(s, 42, title, WHITE);
++        // the voice button
++        rrect(s, C - MIC_W, MIC_Y, 2 * MIC_W, MIC_H, MIC_H / 2, Rgb(0x30, 0xD1, 0x58), BLACK);
++        dictate::mic_icon(s, C - MIC_W + 30, MIC_Y + MIC_H / 2 + 1, 0, 1);
++        font::draw(s, C - MIC_W + 54, MIC_Y + 12, if self.searched { "Say it again" } else { "Say where to" }, 0);
 +        if !m.have_places || m.n_places == 0 {
 +            let t = if !m.status.is_empty() {
 +                m.status.get()
++            } else if self.searched {
++                "Nothing found"
 +            } else if m.have_places {
-+                "Add Home, Work\u{2026} in CMF Map on your phone"
++                "Say where, or save Home, Work\u{2026} in CMF Map"
 +            } else {
 +                "Asking your phone\u{2026}"
 +            };
-+            wrapped(s, 190, t, GREY);
++            wrapped(s, 200, t, GREY);
 +        }
 +        for r in 0..P_ROWS {
 +            let i = self.top + r;
@@ -545,10 +641,13 @@ index 0000000..2685f12
 +            disc(s, x0 + 30, y + P_H / 2, 15, dot, CARD);
 +            let first = name.char_indices().nth(1).map_or(name, |(k, _)| &name[..k]);
 +            font::centre(s, x0 + 30, y + P_H / 2 - 10, first, 0);
-+            font::fitted(s, x0 + 56, y + P_H / 2 - 11, name, x1 - x0 - 76, WHITE);
-+        }
-+        if self.top + P_ROWS < m.n_places {
-+            font::centre(s, C, 372, "\u{2026}", GREY);
++            let detail = m.details[i].get();
++            if detail.is_empty() {
++                font::fitted(s, x0 + 56, y + P_H / 2 - 11, name, x1 - x0 - 76, WHITE);
++            } else {
++                font::fitted(s, x0 + 56, y + 6, name, x1 - x0 - 76, WHITE);
++                font::fitted(s, x0 + 56, y + 31, detail, x1 - x0 - 76, GREY);
++            }
 +        }
 +        font::centre(s, C, 398, "Powered by TfL", GREY);
 +    }
@@ -569,6 +668,7 @@ index 0000000..2685f12
 +            header(s, 64, "Tap here to update", GREY);
 +        }
 +        let clock = self.clock();
++        let now_ms = self.api.now();
 +        for r in 0..J_ROWS {
 +            let i = self.top + r;
 +            if i >= m.n_opts {
@@ -594,11 +694,18 @@ index 0000000..2685f12
 +                font::draw(s, x1 - 22 - w, y + 10, b.get(), c);
 +            }
 +            badges(s, x0 + 22, y + 40, x1 - 18, o);
++            // the next departures at its first stop, else when it leaves and arrives
 +            let mut b = Buf::new();
-+            if o.start != NONE && o.end != NONE {
++            let mut c = GREY;
++            if let Some(st) = o.steps[..o.n_steps as usize].iter().find(|st| st.n_live > 0) {
++                if live_text(&mut b, st, now_ms) {
++                    c = GREEN;
++                }
++            }
++            if b.n == 0 && o.start != NONE && o.end != NONE {
 +                b.hm(o.start).s(" - ").hm(o.end);
 +            }
-+            font::draw(s, x0 + 24, y + 74, b.get(), GREY);
++            font::fitted(s, x0 + 24, y + 74, b.get(), x1 - x0 - 70, c);
 +            if o.disrupted {
 +                // a red mark: a line on it is disrupted
 +                disc(s, x1 - 34, y + 84, 11, Rgb(0xFF, 0x45, 0x3A), CARD);
@@ -668,30 +775,8 @@ index 0000000..2685f12
 +            font::fitted(s, tx, y + 28, st.detail.get(), w, GREY);
 +            let mut b = Buf::new();
 +            let mut c = GREY;
-+            if st.n_live > 0 {
-+                b.s("Next ");
-+                let mut any = false;
-+                for v in &st.live[..st.n_live as usize] {
-+                    let mins = live_mins(*v, st.live_at, now);
-+                    if mins < 0 {
-+                        continue;
-+                    }
-+                    if any {
-+                        b.s(" \u{b7} ");
-+                    }
-+                    if mins == 0 {
-+                        b.s("due");
-+                    } else {
-+                        b.num(mins);
-+                    }
-+                    any = true;
-+                }
-+                if any {
-+                    b.s(" min");
-+                    c = GREEN;
-+                } else {
-+                    b.n = 0;
-+                }
++            if live_text(&mut b, st, now) {
++                c = GREEN;
 +            }
 +            if b.n == 0 {
 +                if st.at != NONE {
@@ -704,6 +789,28 @@ index 0000000..2685f12
 +            }
 +        }
 +    }
++}
++
++/// "Next 2 · 9 · 15 min": a step's live departures as they count down; false (and nothing) when none are left.
++fn live_text(b: &mut Buf, st: &crate::model::Step, now: u32) -> bool {
++    let mut any = false;
++    for v in &st.live[..st.n_live as usize] {
++        let mins = live_mins(*v, st.live_at, now);
++        if mins < 0 {
++            continue;
++        }
++        b.s(if any { " \u{b7} " } else { "Next " });
++        if mins == 0 {
++            b.s("due");
++        } else {
++            b.num(mins);
++        }
++        any = true;
++    }
++    if any {
++        b.s(" min");
++    }
++    any
 +}
 +
 +/// "Leave in 4 min" (or "in 4 min" short) and its colour.
@@ -796,14 +903,15 @@ index 0000000..fa2505c
 +mod app;
 diff --git a/sdk/examples/transit/src/model.rs b/sdk/examples/transit/src/model.rs
 new file mode 100644
-index 0000000..0a2881a
+index 0000000..412a0e7
 --- /dev/null
 +++ b/sdk/examples/transit/src/model.rs
-@@ -0,0 +1,370 @@
+@@ -0,0 +1,383 @@
 +//! Transit's state and its messages (no drawing here, so host tests can run it).
 +//!
 +//! Phone → watch (CMF Map TransitService, HubKit TransitProto). Text fields are split by a tab; a number is ASCII.
-+//! - `P<n>`: n saved places follow (and the journey screens are cleared); `p<i>\t<name>`: place i.
++//! - `P<n>\t<title>`: a list of n places follows, under `title` (the saved and recent ones: "Where to?"; or what a
++//!   search found); `p<i>\t<name>\t<detail>`: place i (detail: an address, or empty).
 +//! - `E<text>`: what the phone is doing, or why it couldn't (shown on the screen that waits for it).
 +//! - `J<n>\t<to>`: n journey options to `to` follow (the old ones go).
 +//! - `j<i>\t<mins>\t<start>\t<end>\t<steps>\t<flags>\t<leg>...`: option i. start/end: local minutes of the day
@@ -814,8 +922,9 @@ index 0000000..0a2881a
 +//!
 +//! Kinds: W walk, B bus, T Tube, E Elizabeth line, O Overground, D DLR, R National Rail, M tram, X other.
 +//!
-+//! Watch → phone: `R` (the places), `J<i>` (journeys from here to place i), `F` (plan the last one again),
-+//! `A<i>` (live departures for option i again).
++//! Watch → phone: `R` (the saved and recent places), `Q<text>` (search for a place: the words said), `J<i>`
++//! (journeys from here to place i of the list shown), `F` (plan the last one again), `A<i>` (live departures for
++//! option i again).
 +
 +use cmf_wp2_ui::color::Rgb;
 +use cmf_wp2_ui::text::fit;
@@ -929,7 +1038,10 @@ index 0000000..0a2881a
 +
 +pub struct Model {
 +    pub places: [Str<32>; PLACES],
++    pub details: [Str<40>; PLACES],
 +    pub n_places: usize,
++    /// the list's title
++    pub title: Str<32>,
 +    /// the places came
 +    pub have_places: bool,
 +    pub to: Str<32>,
@@ -990,7 +1102,9 @@ index 0000000..0a2881a
 +    pub const fn new() -> Self {
 +        Model {
 +            places: [Str::new(); PLACES],
++            details: [Str::new(); PLACES],
 +            n_places: 0,
++            title: Str::new(),
 +            have_places: false,
 +            to: Str::new(),
 +            opts: [Opt::new(); OPTS],
@@ -1009,6 +1123,10 @@ index 0000000..0a2881a
 +                for p in self.places.iter_mut() {
 +                    p.set(b"");
 +                }
++                for d in self.details.iter_mut() {
++                    d.set(b"");
++                }
++                self.title.set(f.next().unwrap_or(b""));
 +                self.have_places = true;
 +                self.status.set(b"");
 +                Effect::Places
@@ -1020,6 +1138,7 @@ index 0000000..0a2881a
 +                    return Effect::Nothing;
 +                }
 +                self.places[i].set(name);
++                self.details[i].set(f.next().unwrap_or(b""));
 +                Effect::Places
 +            }
 +            b'E' => {
@@ -1137,10 +1256,11 @@ index 0000000..0a2881a
 +    #[test]
 +    fn journeys() {
 +        let mut m = Model::new();
-+        assert_eq!(m.apply(b"P2", 0), Effect::Places);
++        assert_eq!(m.apply(b"P2\tWhere to?", 0), Effect::Places);
 +        m.apply(b"p0\tHome", 0);
-+        m.apply(b"p1\tUni", 0);
-+        assert_eq!(m.places[1].get(), "Uni");
++        m.apply(b"p1\tUni\t70 Cowcaddens Road", 0);
++        assert_eq!((m.title.get(), m.places[1].get(), m.details[1].get()), ("Where to?", "Uni", "70 Cowcaddens Road"));
++        assert!(m.details[0].is_empty());
 +        assert_eq!(m.apply(b"J2\tHome", 0), Effect::Journeys);
 +        m.apply(b"j0\t24\t540\t564\t3\td\tW808080 6\tBDC241F139\tW808080 8", 0);
 +        let o = &m.opts[0];

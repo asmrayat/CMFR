@@ -2,85 +2,69 @@ import CoreLocation
 import HubKit
 import SwiftUI
 
-/// Transit's page: the saved places the watch lists (add, order, remove), routes to one from here to check them,
-/// and the optional TfL key.
+/// Transit's page, Citymapper's way: type where to, pick the place, see the routes and the next departures (the
+/// watch shows them too when Transit is open on it). Saved places (Home, Work…) are one tap there, on the watch too.
 struct TransitPage: View {
     @State private var t = Hub.shared.transit
-    @State private var name = ""
     @State private var query = ""
-    @State private var results: [Place] = []
+    @State private var results: [SavedPlace] = []
     @State private var searching = false
+    /// a found place being saved, and its name
+    @State private var saving: SavedPlace?
+    @State private var name = ""
 
     var body: some View {
         PageScroll(title: "Transit") {
-            placesCard
-            addCard
+            whereCard
             if t.working != nil || t.status != nil || !t.journeys.isEmpty { routesCard }
+            placesCard
             tflCard
         }
     }
 
-    // --- the places
+    // --- where to
 
-    private var placesCard: some View {
+    private var whereCard: some View {
         VStack(alignment: .leading, spacing: 10) {
-            Text("Saved places").font(.headline)
-            Text("Open Transit on the watch and tap one: the routes from wherever you are, the stop, the line and when to leave.")
+            Text("Where to?").font(.headline)
+            Text("From where you are now. On the watch: open Transit and tap \u{201c}Say where to\u{201d}.")
                 .font(.caption).foregroundStyle(.secondary)
-            if t.places.isEmpty {
-                Text("None yet: add Home, Work or Uni below.").font(.subheadline).foregroundStyle(.secondary)
-            }
-            ForEach(Array(t.places.enumerated()), id: \.element.id) { i, p in
+            TextField("A station, a postcode, an address…", text: $query)
+                .onSubmit(search)
+                .submitLabel(.search)
+            if searching { Working(text: "Searching…") }
+            ForEach(results) { p in
                 HStack(spacing: 10) {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(p.name).foregroundStyle(TDColor.text)
-                        if !p.detail.isEmpty {
+                    Button { go(p) } label: {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(p.name).foregroundStyle(TDColor.text)
                             Text(p.detail).font(.caption).foregroundStyle(.secondary).lineLimit(1)
                         }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .contentShape(Rectangle())
                     }
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    Button { Task { await t.plan(i, toWatch: false) } } label: {
-                        Image(systemName: "tram.fill").foregroundStyle(TDColor.accent)
+                    Button {
+                        saving = p
+                        name = ""
+                    } label: {
+                        Image(systemName: "star").foregroundStyle(TDColor.accent)
                     }
-                    .accessibilityLabel("Routes there from here")
-                    Button { t.move(p, by: -1) } label: { Image(systemName: "chevron.up") }
-                        .disabled(i == 0).accessibilityLabel("Move up")
-                    Button(role: .destructive) { t.remove(p) } label: { Image(systemName: "trash") }
-                        .accessibilityLabel("Remove")
+                    .accessibilityLabel("Save")
                 }
                 .buttonStyle(.plain)
                 .disabled(t.working != nil)
-                if i < t.places.count - 1 { Divider() }
-            }
-        }
-        .glassCard()
-    }
-
-    private var addCard: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            Text("Add a place").font(.headline)
-            TextField("Its name on the watch (Home, Work…)", text: $name)
-            TextField("Search an address or a place", text: $query)
-                .onSubmit(search)
-            Button {
-                Task { await addHere() }
-            } label: {
-                Label("Use where I am now", systemImage: "location.fill")
-            }
-            .font(.subheadline)
-            if searching { Working(text: "Searching…") }
-            ForEach(results) { p in
-                Button {
-                    add(name: p.name, detail: p.detail, lat: p.lat, lon: p.lon)
-                } label: {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(p.name).foregroundStyle(TDColor.text)
-                        Text(p.detail).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                if saving?.id == p.id {
+                    HStack {
+                        TextField("Name on the watch (Home, Work…)", text: $name)
+                        Button("Save") {
+                            let n = name.trimmingCharacters(in: .whitespaces)
+                            t.add(SavedPlace(name: n.isEmpty ? p.name : n, detail: n.isEmpty ? p.detail : p.name,
+                                             lat: p.lat, lon: p.lon))
+                            saving = nil
+                        }
+                        .font(.subheadline.bold())
                     }
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .contentShape(Rectangle())
                 }
-                .buttonStyle(.plain)
             }
         }
         .glassCard()
@@ -90,27 +74,17 @@ struct TransitPage: View {
         let q = query.trimmingCharacters(in: .whitespaces)
         guard !q.isEmpty else { return }
         searching = true
+        saving = nil
         Task {
-            results = await Place.search(q)
+            results = await t.search(q)
             searching = false
         }
     }
 
-    private func addHere() async {
-        guard let here = await Hub.shared.nav.here() else {
-            t.status = Hub.shared.nav.locationProblem
-            return
-        }
-        add(name: "Here", detail: String(format: "%.4f, %.4f", here.coordinate.latitude, here.coordinate.longitude),
-            lat: here.coordinate.latitude, lon: here.coordinate.longitude)
-    }
-
-    private func add(name found: String, detail: String, lat: Double, lon: Double) {
-        let n = name.trimmingCharacters(in: .whitespaces)
-        t.add(SavedPlace(name: n.isEmpty ? found : n, detail: n.isEmpty ? detail : found, lat: lat, lon: lon))
-        name = ""
-        query = ""
+    private func go(_ p: SavedPlace) {
         results = []
+        saving = nil
+        Task { await t.plan(p) }
     }
 
     // --- routes, as the watch gets them
@@ -148,8 +122,9 @@ struct TransitPage: View {
                         }
                     }
                     if let d = t.departures[k] {
-                        let mins = d.secs.map { max(0, $0 / 60) }.map { $0 == 0 ? "due" : "\($0)" }.joined(separator: " · ")
-                        Text("Next: \(mins) min at \(j.steps[d.step].title)")
+                        let left = Int(Date.now.timeIntervalSince(d.at))
+                        let mins = d.secs.map { max(0, ($0 - left) / 60) }.map { $0 == 0 ? "due" : "\($0)" }
+                        Text("Next \(mins.joined(separator: " · ")) min · \(j.steps[d.step].title)")
                             .font(.caption).foregroundStyle(TDColor.good).lineLimit(1)
                     }
                 }
@@ -157,6 +132,62 @@ struct TransitPage: View {
             }
         }
         .glassCard()
+    }
+
+    // --- saved and recent places
+
+    private var placesCard: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text("Saved places").font(.headline)
+            Text("On the watch's first screen, one tap each. Save one with \u{2606} on a search result.")
+                .font(.caption).foregroundStyle(.secondary)
+            ForEach(Array(t.places.enumerated()), id: \.element.id) { i, p in
+                HStack(spacing: 10) {
+                    Button { go(p) } label: {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(p.name).foregroundStyle(TDColor.text)
+                            if !p.detail.isEmpty {
+                                Text(p.detail).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                            }
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .contentShape(Rectangle())
+                    }
+                    Button { t.move(p, by: -1) } label: { Image(systemName: "chevron.up") }
+                        .disabled(i == 0).accessibilityLabel("Move up")
+                    Button(role: .destructive) { t.remove(p) } label: { Image(systemName: "trash") }
+                        .accessibilityLabel("Remove")
+                }
+                .buttonStyle(.plain)
+                .disabled(t.working != nil)
+            }
+            Button {
+                Task { await saveHere() }
+            } label: {
+                Label("Save where I am now", systemImage: "location.fill")
+            }
+            .font(.subheadline)
+            if !t.recent.isEmpty {
+                Text("Recent").font(.subheadline.bold()).padding(.top, 6)
+                ForEach(t.recent) { p in
+                    Button { go(p) } label: {
+                        Text(p.name).foregroundStyle(TDColor.text).frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+        }
+        .glassCard()
+    }
+
+    private func saveHere() async {
+        guard let here = await Hub.shared.nav.here() else {
+            t.status = Hub.shared.nav.locationProblem
+            return
+        }
+        t.add(SavedPlace(name: t.places.isEmpty ? "Home" : "Place \(t.places.count + 1)",
+                         detail: String(format: "%.4f, %.4f", here.coordinate.latitude, here.coordinate.longitude),
+                         lat: here.coordinate.latitude, lon: here.coordinate.longitude))
     }
 
     // --- TfL

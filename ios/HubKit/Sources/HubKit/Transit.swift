@@ -244,8 +244,10 @@ public enum Tfl {
 
 public enum TransitProto {
     public enum Ask: Equatable, Sendable {
-        /// the saved places
+        /// the saved and recent places
         case places
+        /// a search for a place (the words said on the watch)
+        case search(String)
         /// journeys to place i
         case plan(Int)
         /// the last journeys again
@@ -262,6 +264,9 @@ public enum TransitProto {
         case UInt8(ascii: "F"): return .again
         case UInt8(ascii: "J"): return n.map { .plan($0) }
         case UInt8(ascii: "A"): return n.map { .live($0) }
+        case UInt8(ascii: "Q"):
+            let q = String(decoding: m.dropFirst(), as: UTF8.self).trimmingCharacters(in: .whitespaces)
+            return q.isEmpty ? nil : .search(q)
         default: return nil
         }
     }
@@ -274,9 +279,13 @@ public enum TransitProto {
 
     static let tab = Data([9])
 
-    public static func places(_ names: [String]) -> [Data] {
-        let names = Array(names.prefix(8))
-        return [Data("P\(names.count)".utf8)] + names.enumerated().map { i, n in Data("p\(i)\t".utf8) + f(n, 31) }
+    /// A list for the watch to pick from: `title` ("Where to?", or what was searched for), then (name, detail) each.
+    public static func places(_ title: String, _ items: [(name: String, detail: String)]) -> [Data] {
+        let items = Array(items.prefix(8))
+        return [Data("P\(items.count)\t".utf8) + f(title, 31)] + items.enumerated().map { i, p in
+            let m = Data("p\(i)\t".utf8) + f(p.name, 31)
+            return p.detail.isEmpty ? m : m + tab + f(p.detail, 39)
+        }
     }
 
     public static func status(_ s: String) -> Data { Data("E".utf8) + f(s, 71) }

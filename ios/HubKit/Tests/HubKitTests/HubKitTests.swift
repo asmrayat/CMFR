@@ -150,7 +150,9 @@ import HubKit
     #expect(String(decoding: msgs[3], as: UTF8.self).hasPrefix("s0\t1\tBDC241F\t18\t542\t139 bus towards"))
     #expect(TransitProto.parse(Data("J3".utf8)) == .plan(3) && TransitProto.parse(Data("A0".utf8)) == .live(0))
     #expect(TransitProto.parse(Data("R".utf8)) == .places && TransitProto.parse(Data("F".utf8)) == .again)
-    #expect(TransitProto.places(["Home", "Work\tplace"]).map { String(decoding: $0, as: UTF8.self) } == ["P2", "p0\tHome", "p1\tWork place"])
+    #expect(TransitProto.places("Where to?", [("Home", ""), ("Work\tplace", "1 Main St")]).map { String(decoding: $0, as: UTF8.self) }
+        == ["P2\tWhere to?", "p0\tHome", "p1\tWork place\t1 Main St"])
+    #expect(TransitProto.parse(Data("QKings Cross".utf8)) == .search("Kings Cross") && TransitProto.parse(Data("Q ".utf8)) == nil)
 
     // live: a station's departures only the route's way
     let arr = #"[{"lineId":"bakerloo","destinationName":"Elephant & Castle Underground Station","timeToStation":300},{"lineId":"bakerloo","destinationName":"Harrow & Wealdstone Underground Station","timeToStation":60},{"lineId":"bakerloo","destinationName":"Elephant & Castle Underground Station","timeToStation":120},{"lineId":"jubilee","destinationName":"Stratford","timeToStation":30}]"#
