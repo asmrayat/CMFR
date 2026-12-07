@@ -22,13 +22,27 @@ public struct TransitStep: Sendable, Equatable {
     public var towards: String?
     /// the stop's own id was given: its departures all go this way
     public var ownStop: Bool
+    /// TfL's way along the line ("Inbound", "Outbound"): a station's departures that go this way
+    public var direction: String?
+    public var end: Date?
+    /// where it starts and ends (names as short as the watch needs), a bus stop's letter
+    public var from: String
+    public var to: String
+    public var letter: String?
+    /// the stops it calls at, the last one where to get off
+    public var stops: [String]
 
     public init(kind: String, colour: String, label: String, mins: Int, start: Date?, title: String, detail: String,
-                stopId: String? = nil, lineId: String? = nil, towards: String? = nil, ownStop: Bool = false) {
+                stopId: String? = nil, lineId: String? = nil, towards: String? = nil, ownStop: Bool = false,
+                direction: String? = nil, end: Date? = nil, from: String = "", to: String = "", letter: String? = nil,
+                stops: [String] = []) {
         self.kind = kind; self.colour = colour; self.label = label; self.mins = mins; self.start = start
         self.title = title; self.detail = detail; self.stopId = stopId; self.lineId = lineId; self.towards = towards
-        self.ownStop = ownStop
+        self.ownStop = ownStop; self.direction = direction; self.end = end; self.from = from; self.to = to
+        self.letter = letter; self.stops = stops
     }
+
+    public var ride: Bool { kind != "W" }
 }
 
 public struct TransitJourney: Sendable, Equatable {
@@ -37,6 +51,43 @@ public struct TransitJourney: Sendable, Equatable {
     public var end: Date?
     public var disrupted: Bool
     public var steps: [TransitStep]
+
+    /// the first train or bus
+    public var firstRide: Int? { steps.firstIndex(where: \.ride) }
+}
+
+/// One live departure at a stop.
+public struct TransitDeparture: Sendable, Equatable {
+    public var destination: String
+    public var secs: Int
+    /// "Westbound - Platform 2", or a bus stop's letter
+    public var platform: String
+
+    public init(destination: String, secs: Int, platform: String) {
+        self.destination = destination; self.secs = secs; self.platform = platform
+    }
+}
+
+/// Train, bus or any: what TfL may plan with.
+public enum TransitMode: String, Sendable {
+    case train = "t", bus = "b", any = "a"
+
+    public var modes: String {
+        switch self {
+        case .train: "tube,overground,elizabeth-line,dlr,national-rail,tram,walking"
+        case .bus: "bus,walking"
+        case .any: Tfl.modes
+        }
+    }
+}
+
+/// One line of a route in full (model.rs styles: W walk, H ride, T note, N next departure, B get on, S stop,
+/// X how many stops, G get off, A arrive).
+public struct TransitLine: Sendable, Equatable {
+    public var style: String
+    public var colour: String
+    public var text: String
+    public var right: String
 }
 
 public enum Tfl {
@@ -44,10 +95,11 @@ public enum Tfl {
     public static let attribution = "Powered by TfL Open Data"
     static let london = TimeZone(identifier: "Europe/London")!
 
-    public static func journeyURL(from a: (Double, Double), to b: (Double, Double), key: String?) -> URL {
+    public static func journeyURL(from a: (Double, Double), to b: (Double, Double), mode: TransitMode = .any,
+                                  key: String?) -> URL {
         var c = URLComponents(string: String(format: "https://api.tfl.gov.uk/Journey/JourneyResults/%.5f,%.5f/to/%.5f,%.5f",
                                              a.0, a.1, b.0, b.1))!
-        c.queryItems = [.init(name: "mode", value: modes), .init(name: "journeyPreference", value: "leasttime"),
+        c.queryItems = [.init(name: "mode", value: mode.modes), .init(name: "journeyPreference", value: "leasttime"),
                         .init(name: "walkingSpeed", value: "average")]
         if let key, !key.isEmpty { c.queryItems!.append(.init(name: "app_key", value: key)) }
         return c.url!
@@ -98,7 +150,12 @@ public enum Tfl {
         let towards = (route["directions"] as? [String])?.first.flatMap { $0.isEmpty ? nil : $0 }
         let stops = ((l["path"] as? [String: Any])?["stopPoints"] as? [Any])?.count ?? 0
         let to = short(arr["commonName"] as? String ?? "")
+        let from = short(dep["commonName"] as? String ?? "")
         let start = date(l["departureTime"])
+        let end = date(l["arrivalTime"])
+        let direction = (route["direction"] as? String).flatMap { $0.isEmpty ? nil : $0 }
+        let names = ((l["path"] as? [String: Any])?["stopPoints"] as? [[String: Any]] ?? [])
+            .compactMap { ($0["name"] as? String).map { short($0) } }
         let k = kind(mode)
         let col = colour(mode: mode, line: lineId ?? line.lowercased())
 
@@ -121,9 +178,9 @@ public enum Tfl {
                 detail = detail.isEmpty ? "\(metres) m" : "\(detail) \u{b7} \(metres) m"
             }
             return TransitStep(kind: k, colour: col, label: "\(mins)", mins: mins, start: start, title: title,
-                               detail: detail)
+                               detail: detail, end: end, from: from, to: last ? name : to)
         }
-        let n = max(stops - 1, 1)
+        let n = max(stops, 1)
         var detail = "Get off at \(to)"
         if stops > 0 { detail += " \u{b7} \(n) stop\(n == 1 ? "" : "s")" }
         var title = short(detailed)
@@ -132,22 +189,30 @@ public enum Tfl {
         let stop = own ?? (dep["naptanId"] as? String).flatMap { $0.isEmpty ? nil : $0 }
         return TransitStep(kind: k, colour: col, label: label(mode: mode, line: line), mins: mins, start: start,
                            title: title, detail: detail, stopId: stop, lineId: lineId, towards: towards,
-                           ownStop: own != nil)
+                           ownStop: own != nil, direction: direction, end: end, from: from, to: to,
+                           letter: k == "B" ? letterOf(dep) : nil, stops: names.isEmpty ? [to] : names)
     }
 
-    /// Live departures (seconds from now, 3 at most, soonest first) of `step`'s line from its stop, the right way.
-    public static func departures(_ data: Data, for step: TransitStep) -> [Int] {
+    /// Live departures of `step`'s line from its stop, the right way, soonest first (`max` at most).
+    public static func departures(_ data: Data, for step: TransitStep, max: Int = 4) -> [TransitDeparture] {
         guard let line = step.lineId,
               let a = try? JSONSerialization.jsonObject(with: data) as? [[String: Any]] else { return [] }
         let towards = step.towards.map { firstWord(short($0)) }
+        let way = step.direction?.lowercased()
         let ok = a.filter { p in
             guard (p["lineId"] as? String) == line else { return false }
-            // a bus stop's own departures all go our way; at a station, only those to where the route says
+            // a bus stop's own departures all go our way; at a station, those going the route's way (TfL's
+            // direction), else those to where it says
             if step.ownStop { return true }
+            if let way, let d = (p["direction"] as? String)?.lowercased(), !d.isEmpty { return d == way }
             guard let towards, let d = p["destinationName"] as? String else { return false }
             return firstWord(short(d)) == towards
         }
-        return Array(ok.compactMap { int($0["timeToStation"]) }.filter { $0 >= 0 }.sorted().prefix(3))
+        return Array(ok.compactMap { p -> TransitDeparture? in
+            guard let s = int(p["timeToStation"]), s >= 0 else { return nil }
+            return TransitDeparture(destination: short(p["destinationName"] as? String ?? (p["towards"] as? String ?? "")),
+                                    secs: s, platform: p["platformName"] as? String ?? "")
+        }.sorted { $0.secs < $1.secs }.prefix(max))
     }
 
     // --- helpers
@@ -246,26 +311,29 @@ public enum TransitProto {
     public enum Ask: Equatable, Sendable {
         /// the saved and recent places
         case places
-        /// a search for a place (the words said on the watch)
+        /// a search for a place (the words typed or said on the watch)
         case search(String)
-        /// journeys to place i
-        case plan(Int)
-        /// the last journeys again
+        /// routes to place i of the list shown, by train, bus or any
+        case plan(Int, TransitMode)
+        /// the last routes again
         case again
-        /// live departures for option i again
-        case live(Int)
+        /// route i in full
+        case detail(Int)
     }
 
     public static func parse(_ m: Data) -> Ask? {
         guard let t = m.first else { return nil }
-        let n = Int(String(decoding: m.dropFirst(), as: UTF8.self))
+        let rest = String(decoding: m.dropFirst(), as: UTF8.self)
         switch t {
         case UInt8(ascii: "R"): return .places
         case UInt8(ascii: "F"): return .again
-        case UInt8(ascii: "J"): return n.map { .plan($0) }
-        case UInt8(ascii: "A"): return n.map { .live($0) }
+        case UInt8(ascii: "O"): return Int(rest).map { .detail($0) }
+        case UInt8(ascii: "J"):
+            let f = rest.split(separator: "\t", omittingEmptySubsequences: false)
+            guard let i = f.first.flatMap({ Int($0) }) else { return nil }
+            return .plan(i, f.count > 1 ? TransitMode(rawValue: String(f[1])) ?? .any : .any)
         case UInt8(ascii: "Q"):
-            let q = String(decoding: m.dropFirst(), as: UTF8.self).trimmingCharacters(in: .whitespaces)
+            let q = rest.trimmingCharacters(in: .whitespaces)
             return q.isEmpty ? nil : .search(q)
         default: return nil
         }
@@ -299,32 +367,86 @@ public enum TransitProto {
         return "\((c.hour ?? 0) * 60 + (c.minute ?? 0))"
     }
 
-    /// `J`, then each option's `j` and its steps' `s`.
-    public static func journeys(_ js: [TransitJourney], to: String, tz: TimeZone = .current) -> [Data] {
+    /// "08:05"
+    public static func clock(_ d: Date?, in tz: TimeZone = .current) -> String {
+        guard let d, let m = Int(minute(d, in: tz)) else { return "" }
+        return String(format: "%02d:%02d", m / 60, m % 60)
+    }
+
+    /// `J`, then each route's `j` (its badges, when and where its first ride goes).
+    public static func journeys(_ js: [TransitJourney], to: String, mode: TransitMode, tz: TimeZone = .current) -> [Data] {
         let js = Array(js.prefix(5))
-        var out = [Data("J\(js.count)\t".utf8) + f(to, 31)]
+        var out = [Data("J\(js.count)\t".utf8) + f(to, 31) + Data("\t\(mode.rawValue)".utf8)]
         for (i, j) in js.enumerated() {
-            let steps = Array(j.steps.prefix(10))
-            var m = Data("j\(i)\t\(j.mins)\t\(minute(j.start, in: tz))\t\(minute(j.end, in: tz))\t\(steps.count)\t\(j.disrupted ? "d" : "")".utf8)
+            let first = j.firstRide.map { j.steps[$0] }
+            var m = Data("j\(i)\t\(j.mins)\t\(minute(j.start, in: tz))\t\(minute(j.end, in: tz))\t\(minute(first?.start, in: tz))\t\(j.disrupted ? "d" : "")\t".utf8)
+            m += f(first?.from ?? "", 27)
             // the badges: a walk under a minute (a change inside a station) is left out
-            for s in steps where !(s.kind == "W" && s.mins < 1) {
+            for s in j.steps.prefix(10) where !(s.kind == "W" && s.mins < 1) {
                 let b = tab + Data("\(s.kind)\(s.colour)".utf8) + f(s.label, 11)
                 if m.count + b.count > Rle.msgMax { break }
                 m += b
             }
             out.append(m)
-            for (k, s) in steps.enumerated() {
-                var m = Data("s\(i)\t\(k)\t\(s.kind)\(s.colour)\t\(s.mins)\t\(minute(s.start, in: tz))\t".utf8)
-                let room = Rle.msgMax - m.count - 1
-                let title = f(s.title, min(47, room - 1))
-                m += title + tab + f(s.detail, min(55, room - title.count))
-                out.append(m)
-            }
         }
         return out
     }
 
-    public static func live(option: Int, step: Int, secs: [Int]) -> Data {
-        Data("l\(option)\t\(step)\t\(secs.prefix(3).map(String.init).joined(separator: ","))".utf8)
+    /// Route `option`'s next departures at its first stop.
+    public static func live(option: Int, secs: [Int]) -> Data {
+        Data("l\(option)\t\(secs.prefix(3).map(String.init).joined(separator: ","))".utf8)
+    }
+
+    /// A route in full, Citymapper's way: each walk, then each ride's line and way, its platform or stop, the next
+    /// departures and where they go, where to get on, every stop, where to get off; then the arrival. `departures`:
+    /// by step. At most 64 lines (the stops of long rides go first).
+    public static func lines(_ j: TransitJourney, departures: [Int: [TransitDeparture]], tz: TimeZone = .current) -> [TransitLine] {
+        func build(stops: Bool) -> [TransitLine] {
+            var out: [TransitLine] = []
+            for (k, s) in j.steps.enumerated() {
+                if !s.ride {
+                    guard s.mins > 0 || k == j.steps.count - 1 else { continue }
+                    out.append(.init(style: "W", colour: s.colour, text: s.title, right: "\(s.mins) min"))
+                    if !s.detail.isEmpty { out.append(.init(style: "T", colour: s.colour, text: s.detail, right: "")) }
+                    continue
+                }
+                let deps = departures[k] ?? []
+                // the way: a station platform's ("Westbound - Platform 2" → Westbound), else where it goes
+                let platform = deps.first?.platform ?? ""
+                let way = platform.components(separatedBy: " - ").first.flatMap { $0.isEmpty || s.kind == "B" ? nil : $0 }
+                let head = way.map { "\(s.label) \u{b7} \($0)" } ?? (s.towards.map { "\(s.label) to \(short($0))" } ?? s.title)
+                out.append(.init(style: "H", colour: s.colour, text: head, right: clock(s.start, in: tz)))
+                if s.kind == "B", let l = s.letter {
+                    out.append(.init(style: "T", colour: s.colour, text: "Stop \(l), \(s.from)", right: ""))
+                } else if !platform.isEmpty, s.kind != "B" {
+                    out.append(.init(style: "T", colour: s.colour, text: platform, right: ""))
+                }
+                for d in deps.prefix(4) {
+                    out.append(.init(style: "N", colour: s.colour, text: d.destination, right: "\(d.secs)"))
+                }
+                out.append(.init(style: "B", colour: s.colour, text: s.from, right: clock(s.start, in: tz)))
+                let n = s.stops.count
+                out.append(.init(style: "X", colour: s.colour, text: "\(n) stop\(n == 1 ? "" : "s") \u{b7} \(s.mins) min", right: ""))
+                if stops {
+                    for name in s.stops.dropLast() { out.append(.init(style: "S", colour: s.colour, text: name, right: "")) }
+                }
+                out.append(.init(style: "G", colour: s.colour, text: "Get off at \(s.to)", right: clock(s.end, in: tz)))
+            }
+            let to = j.steps.last?.to ?? ""
+            out.append(.init(style: "A", colour: "30D158", text: to.isEmpty ? "Arrive" : "Arrive \(to)", right: clock(j.end, in: tz)))
+            return out
+        }
+        let all = build(stops: true)
+        return all.count <= 64 ? all : Array(build(stops: false).prefix(64))
+    }
+
+    static func short(_ s: String) -> String { Tfl.short(s) }
+
+    /// `D i n`, then the lines (`d k style+colour text right`).
+    public static func detail(option: Int, _ lines: [TransitLine]) -> [Data] {
+        let lines = Array(lines.prefix(64))
+        return [Data("D\(option)\t\(lines.count)".utf8)] + lines.enumerated().map { k, l in
+            Data("d\(k)\t\(l.style)\(l.colour)\t".utf8) + f(l.text, 43) + tab + f(l.right, 11)
+        }
     }
 }

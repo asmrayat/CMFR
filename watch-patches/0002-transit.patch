@@ -1,11 +1,12 @@
 diff --git a/hosts/transithost.py b/hosts/transithost.py
 new file mode 100644
-index 0000000..156c755
+index 0000000..ccfdd4b
 --- /dev/null
 +++ b/hosts/transithost.py
-@@ -0,0 +1,93 @@
-+"""Stand-in for CMF Map's Transit service (examples/transit/src/model.rs has the protocol): two saved places and
-+three made-up London routes timed from now, with live departures, for the simulator.
+@@ -0,0 +1,100 @@
++"""Stand-in for CMF Map's Transit service (examples/transit/src/model.rs has the protocol): saved places, a search,
++and made-up London routes timed from now (Plaistow to Earl's Court, as Citymapper shows it), with live departures
++and a route in full, for the simulator.
 +
 +  uv run python hosts/transithost.py --sim 7707
 +"""
@@ -15,55 +16,46 @@ index 0000000..156c755
 +from wp2apps.channel import SimChannel, send_when_open  # noqa: E402
 +
 +SAVED = [("Home", ""), ("Uni (GCU London)", "")]
-+FOUND = [("King's Cross St. Pancras", "Euston Road, London N1"), ("King's Cross", "London Borough of Camden"),
-+         ("Kings Cross Road", "London WC1X")]
-+PLACES = list(SAVED)
-+BUS, BAKERLOO, JUBILEE, WALK = "DC241F", "B36305", "A0A5A9", "8E8E93"
++FOUND = [("Earl's Court", "Underground station, London SW5"), ("Earls Court Road", "London W8"),
++         ("Earl's Court Exhibition Centre", "Warwick Road, London")]
++DISTRICT, HC, PICC, BUS, WALK = "00782A", "F3A9BB", "003688", "DC241F", "8E8E93"
++STOPS = ["West Ham", "Bromley-by-Bow", "Bow Road", "Mile End", "Stepney Green", "Whitechapel", "Aldgate East",
++         "Tower Hill", "Monument", "Cannon Street", "Mansion House", "Blackfriars", "Temple", "Embankment",
++         "Westminster", "St James's Park", "Victoria", "Sloane Square", "South Kensington", "Gloucester Road"]
 +
 +
-+def routes(now):
++def hm(m):
++    m %= 1440
++    return f"{m // 60:02d}:{m % 60:02d}"
++
++
++def routes(mode):
++    now = datetime.datetime.now()
 +    t = now.hour * 60 + now.minute
-+    return [
-+        # mins, leave in, legs [(kind, colour, label)], steps [(kind, colour, mins, at+, title, detail)], live secs
-+        (24, 4, [("W", WALK, "6"), ("T", BAKERLOO, "Bakerloo"), ("W", WALK, "7")],
-+         [("W", WALK, 6, 0, "Walk to Baker Street", "Bakerloo line platforms"),
-+          ("T", BAKERLOO, 11, 6, "Bakerloo line", "Towards Elephant & Castle · 6 stops"),
-+          ("W", WALK, 7, 17, "Walk to Home", "From Waterloo · exit 2")], (1, [150, 330, 630])),
-+        (27, 1, [("W", WALK, "2"), ("B", BUS, "139"), ("W", WALK, "8")],
-+         [("W", WALK, 2, 0, "Walk to stop B", "Baker Street Station"),
-+          ("B", BUS, 17, 2, "139 bus to Waterloo", "Get off at Waterloo Road · 16 stops"),
-+          ("W", WALK, 8, 19, "Walk to Home", "Belvedere Road")], (1, [70, 520, 1100])),
-+        (29, 9, [("W", WALK, "6"), ("T", JUBILEE, "Jubilee"), ("B", BUS, "N205"), ("W", WALK, "3")],
-+         [("W", WALK, 6, 0, "Walk to Baker Street", "Jubilee line platforms"),
-+          ("T", JUBILEE, 9, 6, "Jubilee line", "Towards Stratford · 3 stops"),
-+          ("B", BUS, 11, 15, "N205 bus to Leyton", "Get off at Downsell Road · 5 stops"),
-+          ("W", WALK, 3, 26, "Walk to Home", "Downsell Road")], (1, [240, 900])),
-+    ], t
++    train = [
++        # mins, leave in, first ride in, from, legs, live secs
++        (48, 4, 9, "Plaistow", [("W", WALK, "3"), ("T", DISTRICT, "District"), ("W", WALK, "2")], [130, 300, 720]),
++        (45, 4, 9, "Plaistow", [("W", WALK, "3"), ("T", HC, "H&C"), ("T", PICC, "Piccadilly")], [130, 610]),
++        (51, 7, 12, "Plaistow", [("W", WALK, "3"), ("T", DISTRICT, "District"), ("W", WALK, "4")], [300, 720]),
++    ]
++    bus = [(64, 1, 6, "Plaistow Station", [("B", BUS, "241"), ("B", BUS, "25"), ("B", BUS, "14")], [70, 260, 560])]
++    rs = {"t": train, "b": bus}.get(mode, train + bus)
++    return rs, t
 +
 +
-+async def plan(ch, i):
-+    await ch.send(("E" + "Finding routes…").encode())
-+    await asyncio.sleep(0.6)
-+    rs, t = routes(datetime.datetime.now())
-+    await ch.send(f"J{len(rs)}\t{PLACES[i][0]}".encode())
-+    for k, (mins, inn, legs, steps, _) in enumerate(rs):
-+        start = (t + inn) % 1440
-+        legs_s = "\t".join(f"{kd}{c}{lab}" for kd, c, lab in legs)
-+        await ch.send(f"j{k}\t{mins}\t{start}\t{(start + mins) % 1440}\t{len(steps)}\t"
-+                      f"{'d' if k == 2 else ''}\t{legs_s}".encode())
-+        for n, (kd, c, m, at, title, detail) in enumerate(steps):
-+            m_ = f"s{k}\t{n}\t{kd}{c}\t{m}\t{(start + at) % 1440}\t{title}\t{detail}".encode()
-+            assert len(m_) <= 128, m_
-+            await ch.send(m_)
-+    for k in range(len(rs)):
-+        await live(ch, k)
-+
-+
-+async def live(ch, k):
-+    rs, _ = routes(datetime.datetime.now())
-+    if k < len(rs):
-+        step, secs = rs[k][4]
-+        await ch.send(f"l{k}\t{step}\t{','.join(map(str, secs))}".encode())
++def detail(t, r):
++    mins, inn, first, frm, legs, live = r
++    start = t + inn
++    lines = [("W", WALK, f"Walk to {frm}", f"{first - inn} min"), ("T", WALK, "Go to platform", "2 min"),
++             ("H", DISTRICT, "District · Westbound", hm(t + first)), ("T", WALK, "Westbound - Platform 2", "")]
++    for dest, s in zip(["Wimbledon", "Ealing Broadway", "Richmond"], live):
++        lines.append(("N", DISTRICT, dest, str(s)))
++    lines.append(("B", DISTRICT, frm, hm(t + first)))
++    lines.append(("X", DISTRICT, f"{len(STOPS) + 1} stops · 43 min", ""))
++    lines += [("S", DISTRICT, s, "") for s in STOPS]
++    lines.append(("G", DISTRICT, "Get off at Earl's Court", hm(t + first + 43)))
++    lines.append(("A", WALK, "Arrive Earl's Court", hm(start + mins)))
++    return lines
 +
 +
 +async def main():
@@ -72,40 +64,55 @@ index 0000000..156c755
 +    a = ap.parse_args()
 +    async with SimChannel(a.sim) as ch:
 +        await send_when_open(ch, b"?")
-+        last = 0
++        shown, mode, to = list(SAVED), "t", "Home"
 +        while True:
 +            m = (await ch.recv()).data
 +            print("watch:", m, flush=True)
 +            if m == b"R" or m[:1] == b"Q":
-+                global PLACES
-+                PLACES = list(SAVED) if m == b"R" else list(FOUND)
++                shown = list(SAVED) if m == b"R" else list(FOUND)
 +                if m[:1] == b"Q":
-+                    await ch.send(("E" + "Searching\u2026").encode())
++                    await ch.send(("E" + "Searching…").encode())
 +                    await asyncio.sleep(0.5)
 +                title = "Where to?" if m == b"R" else m[1:].decode()
-+                await ch.send(f"P{len(PLACES)}\t{title}".encode())
-+                for i, (p, d) in enumerate(PLACES):
-+                    await ch.send(f"p{i}\t{p}\t{d}".encode())
-+            elif m[:1] == b"J":
-+                last = int(m[1:])
-+                await plan(ch, last)
-+            elif m == b"F":
-+                await plan(ch, last)
-+            elif m[:1] == b"A":
-+                await live(ch, int(m[1:]))
++                await ch.send(f"P{len(shown)}\t{title}".encode())
++                for i, (p, d) in enumerate(shown):
++                    await ch.send((f"p{i}\t{p}" + (f"\t{d}" if d else "")).encode())
++            elif m[:1] in (b"J", b"F"):
++                if m[:1] == b"J":
++                    i, mode = m[1:].decode().split("\t")
++                    to = shown[int(i)][0]
++                await ch.send(("E" + "Finding routes…").encode())
++                await asyncio.sleep(0.6)
++                rs, t = routes(mode)
++                await ch.send(f"J{len(rs)}\t{to}\t{mode}".encode())
++                for k, (mins, inn, first, frm, legs, live) in enumerate(rs):
++                    ls = "\t".join(f"{kd}{c}{lab}" for kd, c, lab in legs)
++                    await ch.send(f"j{k}\t{mins}\t{(t + inn) % 1440}\t{(t + inn + mins) % 1440}\t{(t + first) % 1440}"
++                                  f"\t{'d' if k == 2 else ''}\t{frm}\t{ls}".encode())
++                for k, r in enumerate(rs):
++                    await ch.send(f"l{k}\t{','.join(map(str, r[5]))}".encode())
++            elif m[:1] == b"O":
++                rs, t = routes(mode)
++                k = int(m[1:])
++                lines = detail(t, rs[k])
++                await ch.send(f"D{k}\t{len(lines)}".encode())
++                for n, (st, c, text, right) in enumerate(lines):
++                    x = f"d{n}\t{st}{c}\t{text}\t{right}".encode()
++                    assert len(x) <= 128
++                    await ch.send(x)
 +
 +
 +if __name__ == "__main__":
 +    asyncio.run(main())
 diff --git a/scripts/apps.tsv b/scripts/apps.tsv
-index 9331e86..acc6053 100644
+index 9331e86..8793ce3 100644
 --- a/scripts/apps.tsv
 +++ b/scripts/apps.tsv
 @@ -13,3 +13,4 @@ spotify	18	Spotify Control
  spplayer	9	Spotify
  ytmusic	14	YouTube Music
  recorder	6	Recorder
-+transit	1	Transit
++transit	2	Transit
 diff --git a/sdk/Cargo.lock b/sdk/Cargo.lock
 index 2c97727..6354b62 100644
 --- a/sdk/Cargo.lock
@@ -172,17 +179,20 @@ index 0000000..97616c4
 +</svg>
 diff --git a/sdk/examples/transit/src/app.rs b/sdk/examples/transit/src/app.rs
 new file mode 100644
-index 0000000..cff5e66
+index 0000000..f83b7a9
 --- /dev/null
 +++ b/sdk/examples/transit/src/app.rs
-@@ -0,0 +1,703 @@
-+//! The screens: places, routes to one, the steps of one route.
+@@ -0,0 +1,812 @@
++//! The screens, Citymapper's way: where to (search.rs: the keyboard, the dial, voice, saved and recent places),
++//! train, bus or any, the routes from here, and one route in full (walk, line and platform, the next trains, every
++//! stop, where to get off).
 +
-+use crate::model::{live_mins, mins_until, Effect, Model, NONE};
-+use cmf_wp2_app::{Api, BUTTON, CROWN, MESSAGE, MSG_MAX, PAUSE, RESUME, TOUCH_DOWN};
++use crate::model::{live_mins, mins_until, Effect, Line, Model, Opt, NONE};
++use crate::search::{Screen as Typing, Search, Tap};
++use cmf_wp2_app::{Api, BUTTON, CROWN, MESSAGE, MSG_MAX, PAUSE, RESUME, TOUCH_DOWN, TOUCH_UP};
 +use cmf_wp2_ui::ask::Ask;
 +use cmf_wp2_ui::color::{rgb565, Rgb, BLACK};
-+use cmf_wp2_ui::dictate::{self, Dictate, Out as Voice};
++use cmf_wp2_ui::dial::Act;
 +use cmf_wp2_ui::draw::{disc, line, rrect};
 +use cmf_wp2_ui::font;
 +use cmf_wp2_ui::geom::chord;
@@ -195,33 +205,32 @@ index 0000000..cff5e66
 +const SIZE: i32 = 466;
 +const WHITE: u16 = 0xFFFF;
 +const GREY: u16 = rgb565(0x8E, 0x8E, 0x93);
++const SOFT: u16 = rgb565(0xC8, 0xC8, 0xC8);
 +const GREEN: u16 = rgb565(0x30, 0xD1, 0x58);
 +const RED: u16 = rgb565(0xFF, 0x45, 0x3A);
 +const AMBER: u16 = rgb565(0xFF, 0xD6, 0x0A);
 +const CARD: Rgb = Rgb(0x1C, 0x1C, 0x1E);
 +const WALK: Rgb = Rgb(0x8E, 0x8E, 0x93);
-+/// place icons, by index
-+const DOTS: [Rgb; 4] = [Rgb(0x30, 0xD1, 0x58), Rgb(0x0A, 0x84, 0xFF), Rgb(0xFF, 0x9F, 0x0A), Rgb(0xBF, 0x5A, 0xF2)];
 +
-+/// "Say where to": the voice button's top, height, half width
-+const MIC_Y: i32 = 78;
-+const MIC_H: i32 = 46;
-+const MIC_W: i32 = 112;
-+/// places: first row, pitch, card height, rows on screen
-+const P_Y: i32 = 136;
-+const P_PITCH: i32 = 66;
-+const P_H: i32 = 58;
-+const P_ROWS: usize = 4;
++/// train, bus, any: the pills' tops, height, half width, their colours and words
++const M_Y: [i32; 3] = [118, 204, 290];
++const M_H: i32 = 74;
++const M_W: i32 = 160;
++const MODES: [(u8, Rgb, &str, &str); 3] = [
++    (b't', Rgb(0x00, 0x36, 0x88), "Train", "Tube, Overground, rail"),
++    (b'b', Rgb(0xDC, 0x24, 0x1F), "Bus", "Buses only"),
++    (b'a', Rgb(0x30, 0xD1, 0x58), "Any", "The fastest, all ways"),
++];
 +/// routes
 +const J_Y: i32 = 96;
 +const J_PITCH: i32 = 112;
 +const J_H: i32 = 104;
 +const J_ROWS: usize = 3;
-+/// steps
-+const S_Y: i32 = 98;
-+const S_PITCH: i32 = 96;
-+const S_H: i32 = 88;
-+const S_ROWS: usize = 3;
++/// a route in full: where the lines start and stop, the line's x, the text's x
++const B_Y: i32 = 96;
++const B_END: i32 = 436;
++const LX: i32 = 104;
++const TX: i32 = 126;
 +/// the title band: a tap there updates
 +const HEAD: i32 = 90;
 +
@@ -229,7 +238,7 @@ index 0000000..cff5e66
 +const SETTLE_MS: u32 = 60;
 +/// The countdowns are redrawn this often.
 +const TICK_MS: u32 = 10_000;
-+/// Routes are planned again this often while they are shown, live departures fetched again this often…
++/// Routes are planned again this often while they are shown, a route's departures fetched again this often…
 +const PLAN_MS: u32 = 60_000;
 +const LIVE_MS: u32 = 30_000;
 +/// …while someone has touched the watch in this long.
@@ -243,9 +252,13 @@ index 0000000..cff5e66
 +
 +#[derive(Clone, Copy, PartialEq)]
 +enum Screen {
-+    Places,
++    /// where to (search.rs has its own screens)
++    Search,
++    /// train, bus or any, to place i
++    Mode(usize),
 +    Routes,
-+    Steps(usize),
++    /// route i in full
++    Detail(usize),
 +}
 +
 +/// A short text built without core::fmt.
@@ -260,7 +273,10 @@ index 0000000..cff5e66
 +    }
 +
 +    fn s(&mut self, s: &str) -> &mut Self {
-+        let k = s.len().min(self.b.len() - self.n);
++        let mut k = s.len().min(self.b.len() - self.n);
++        while !s.is_char_boundary(k) {
++            k -= 1;
++        }
 +        self.b[self.n..self.n + k].copy_from_slice(&s.as_bytes()[..k]);
 +        self.n += k;
 +        self
@@ -286,23 +302,22 @@ index 0000000..cff5e66
 +struct Ui {
 +    api: &'static Api,
 +    screen: Screen,
-+    /// first row shown
++    search: Search,
++    /// the place the routes go to, when picked here (back from the routes: train, bus or any again)
++    place: Option<usize>,
++    /// first row (or line) shown
 +    top: usize,
 +    motor: Motor,
 +    /// the last ask, sent again till the phone answers
 +    ask: Ask,
-+    req: [u8; 128],
++    req: [u8; 64],
 +    n_req: usize,
-+    /// voice typing the destination
-+    dict: &'static mut Dictate,
-+    /// the list is what a search found (back: the saved places again)
-+    searched: bool,
 +    /// when to draw (a burst of messages settling), when last drawn, last asked, last touched
 +    due: Option<u32>,
 +    drawn_at: u32,
 +    asked_at: u32,
 +    touched_at: u32,
-+    /// the leave countdown last drawn on the steps screen (for the buzz at 1 minute)
++    /// the leave countdown last drawn on a route (for the buzz at 1 minute)
 +    last_leave: i32,
 +}
 +
@@ -313,14 +328,14 @@ index 0000000..cff5e66
 +    let now = api.now();
 +    let mut ui = Ui {
 +        api,
-+        screen: Screen::Places,
++        screen: Screen::Search,
++        search: Search::new(),
++        place: None,
 +        top: 0,
 +        motor: Motor::new(api),
 +        ask: Ask::new(now, 0),
-+        req: [0; 128],
++        req: [0; 64],
 +        n_req: 0,
-+        dict: dictate::kept(),
-+        searched: false,
 +        due: None,
 +        drawn_at: now,
 +        asked_at: now,
@@ -332,15 +347,30 @@ index 0000000..cff5e66
 +    let mut msg = [0u8; MSG_MAX];
 +    loop {
 +        let now = api.now();
-+        let live = !matches!(ui.screen, Screen::Places);
-+        let tick = live.then(|| TICK_MS.saturating_sub(now.wrapping_sub(ui.drawn_at)));
++        let typing = ui.screen == Screen::Search && ui.search.screen == Typing::Dial;
++        let hold = if typing { ui.search.dial.hold_wait(now) } else { ui.search.rep.wait(now) };
++        let timed = matches!(ui.screen, Screen::Routes | Screen::Detail(_));
++        let tick = timed.then(|| TICK_MS.saturating_sub(now.wrapping_sub(ui.drawn_at)));
 +        let settle = ui.due.map(|t| t.wrapping_sub(now).min(SETTLE_MS));
-+        let w = [ui.motor.wait(), ui.ask.wait(now), tick, settle].into_iter().flatten().min().unwrap_or(u32::MAX);
-+        let e = api.event(ui.dict.wait_ms(w));
++        let w = [ui.motor.wait(), ui.ask.wait(now), tick, settle, hold].into_iter().flatten().min().unwrap_or(u32::MAX);
++        // the right swipe is back on a keyboard (it closes it)
++        api.swipe_back(ui.screen == Screen::Search && matches!(ui.search.screen, Typing::Keys | Typing::Dial | Typing::Voice));
++        let e = api.event(ui.search.dict.wait_ms(w));
 +        ui.motor.update();
-+        if ui.dict.active() {
-+            let o = ui.dict.tick(api);
-+            ui.voice(o);
++        if ui.search.dict.active() {
++            let o = ui.search.dict.tick(api);
++            if ui.search.voice_out(o) {
++                ui.draw();
++            }
++        }
++        if typing {
++            // held: a capital, or delete again
++            let mut sf = api;
++            let a = ui.search.dial.tick(&mut sf, api.now());
++            ui.dial_act(a);
++        } else if ui.screen == Screen::Search && ui.search.repeat(api) {
++            ui.motor.play(haptic::TICK);
++            api.show();
 +        }
 +        let now = api.now();
 +        if ui.ask.due(now) {
@@ -351,16 +381,18 @@ index 0000000..cff5e66
 +            if now.wrapping_sub(t) as i32 >= 0 {
 +                ui.draw();
 +            }
-+        } else if live && now.wrapping_sub(ui.drawn_at) >= TICK_MS {
++        } else if timed && now.wrapping_sub(ui.drawn_at) >= TICK_MS {
 +            ui.draw();
 +        }
 +        let Some(e) = e else { continue };
++        let (x, y) = (e.x as i32, e.y as i32);
 +        match e.kind {
 +            MESSAGE => {
++                let mut voice = false;
 +                while let Some(m) = api.recv(&mut msg) {
 +                    // the words heard (voice typing)
-+                    if let Some(o) = ui.dict.message(m) {
-+                        ui.voice(o);
++                    if let Some(o) = ui.search.dict.message(m) {
++                        voice |= ui.search.voice_out(o);
 +                        continue;
 +                    }
 +                    let fx = model().apply(m, now);
@@ -370,51 +402,46 @@ index 0000000..cff5e66
 +                    }
 +                    ui.effect(fx);
 +                }
-+                ui.due.get_or_insert(now.wrapping_add(SETTLE_MS));
-+            }
-+            BUTTON if ui.dict.active() => {
-+                let o = ui.dict.cancel(api);
-+                ui.voice(o);
++                if voice {
++                    ui.draw();
++                } else {
++                    ui.due.get_or_insert(now.wrapping_add(SETTLE_MS));
++                }
 +            }
 +            BUTTON => {
 +                ui.motor.play(haptic::TICK);
-+                match ui.screen {
-+                    Screen::Steps(_) => ui.go(Screen::Routes),
-+                    // back to the list it came from (what was found stays)
-+                    Screen::Routes => ui.go(Screen::Places),
-+                    Screen::Places if ui.searched => {
-+                        ui.searched = false;
-+                        model().n_places = 0;
-+                        model().have_places = false;
-+                        model().title.set(b"");
-+                        ui.request(b"R");
-+                    }
-+                    Screen::Places => {
-+                        ui.motor.off();
-+                        return 0;
-+                    }
++                if !ui.back() {
++                    ui.motor.off();
++                    return 0;
 +                }
 +                ui.draw();
 +            }
++            TOUCH_UP if ui.search.rep.held() => ui.search.rep.stop(),
++            TOUCH_UP if ui.screen == Screen::Search && ui.search.screen == Typing::Dial => {
++                let mut sf = api;
++                let a = ui.search.dial.up(&mut sf, x, y);
++                ui.dial_act(a);
++            }
 +            CROWN => {
 +                ui.touched_at = now;
-+                if ui.scroll(e.delta) {
++                if ui.screen == Screen::Search && ui.search.screen == Typing::Dial {
++                    let mut sf = api;
++                    let a = ui.search.dial.crown(&mut sf, e.delta.signum().into(), api.now());
++                    ui.dial_act(a);
++                } else if ui.scroll(e.delta) {
++                    ui.motor.play(haptic::TICK);
 +                    ui.draw();
 +                }
 +            }
-+            TOUCH_DOWN if ui.dict.active() => {
-+                let o = ui.dict.tap(api, e.x as i32, e.y as i32);
-+                ui.voice(o);
-+            }
 +            TOUCH_DOWN => {
 +                ui.touched_at = now;
-+                ui.tap(e.x as i32, e.y as i32);
++                ui.tap(x, y);
 +            }
 +            PAUSE => {
 +                ui.motor.off();
-+                if ui.dict.active() {
-+                    let o = ui.dict.cancel(api);
-+                    ui.voice(o);
++                if ui.search.dict.active() {
++                    let o = ui.search.dict.cancel(api);
++                    ui.search.voice_out(o);
 +                }
 +                loop {
 +                    match api.event(u32::MAX) {
@@ -445,37 +472,15 @@ index 0000000..cff5e66
 +        let _ = self.api.send(&self.req[..n]);
 +    }
 +
-+    /// What voice typing did: its screen again, or the words said: a search for them.
-+    fn voice(&mut self, o: Voice) {
-+        match o {
-+            Voice::None => {}
-+            Voice::Redraw | Voice::Cancel => self.draw(),
-+            Voice::Done => {
-+                let t = self.dict.text().trim().trim_end_matches('.');
-+                if !t.is_empty() {
-+                    let m = model();
-+                    m.n_places = 0;
-+                    m.title.set(t.as_bytes());
-+                    m.status.set("Searching\u{2026}".as_bytes());
-+                    self.searched = true;
-+                    self.top = 0;
-+                    let mut q = [0u8; 121];
-+                    q[0] = b'Q';
-+                    let t = cmf_wp2_ui::text::fit(t.as_bytes(), 120);
-+                    let n = 1 + t.len();
-+                    q[1..n].copy_from_slice(t.as_bytes());
-+                    self.request(&q[..n]);
-+                }
-+                self.draw();
-+            }
-+        }
-+    }
-+
 +    fn resend(&mut self) {
 +        let _ = self.api.send(&self.req[..self.n_req]);
 +    }
 +
-+    /// Routes planned again, live departures fetched again, while they are shown and the watch is in use.
++    fn ask_detail(&mut self, i: usize) {
++        self.request(&[b'O', b'0' + i as u8]);
++    }
++
++    /// Routes planned again, a route's departures fetched again, while shown and the watch is in use.
 +    fn refresh(&mut self, now: u32) {
 +        if now.wrapping_sub(self.touched_at) > IDLE_MS {
 +            return;
@@ -483,7 +488,7 @@ index 0000000..cff5e66
 +        let gone = now.wrapping_sub(self.asked_at);
 +        match self.screen {
 +            Screen::Routes if gone >= PLAN_MS => self.request(b"F"),
-+            Screen::Steps(i) if gone >= LIVE_MS => self.request(&[b'A', b'0' + i as u8]),
++            Screen::Detail(i) if gone >= LIVE_MS => self.ask_detail(i),
 +            _ => {}
 +        }
 +    }
@@ -494,66 +499,101 @@ index 0000000..cff5e66
 +        self.last_leave = i32::MAX;
 +    }
 +
++    /// Back a screen; false: out of the app.
++    fn back(&mut self) -> bool {
++        match self.screen {
++            Screen::Search if self.search.screen == Typing::Voice => {
++                let o = self.search.dict.cancel(self.api);
++                self.search.voice_out(o);
++            }
++            Screen::Search => {
++                if !self.search.back() {
++                    return false;
++                }
++                if self.search.screen == Typing::Start {
++                    self.request(b"R");
++                }
++            }
++            Screen::Mode(_) => self.go(Screen::Search),
++            Screen::Routes => match self.place {
++                Some(p) if p < model().n_places => self.go(Screen::Mode(p)),
++                _ => self.go(Screen::Search),
++            },
++            Screen::Detail(_) => self.go(Screen::Routes),
++        }
++        true
++    }
++
 +    fn effect(&mut self, fx: Effect) {
 +        if fx == Effect::Journeys {
-+            // new routes: an open route may be another one now
-+            if matches!(self.screen, Screen::Steps(_)) {
-+                self.go(Screen::Routes);
-+            } else if self.screen == Screen::Routes {
-+                self.top = 0;
-+            } else {
-+                // planned on the phone: show them
-+                self.go(Screen::Routes);
++            match self.screen {
++                Screen::Routes => self.top = 0,
++                // planned on the phone, or new routes under an open one: the routes
++                _ => {
++                    if !matches!(self.screen, Screen::Mode(_)) {
++                        self.place = None;
++                    }
++                    self.go(Screen::Routes);
++                }
 +            }
 +        }
 +    }
 +
-+    fn rows(&self) -> (usize, usize) {
-+        let m = model();
-+        match self.screen {
-+            Screen::Places => (m.n_places, P_ROWS),
-+            Screen::Routes => (m.n_opts, J_ROWS),
-+            Screen::Steps(i) => (m.opts[i].n_steps as usize, S_ROWS),
++    fn dial_act(&mut self, a: Act) {
++        match a {
++            Act::None => {}
++            Act::Show => {
++                self.motor.play(haptic::TICK);
++                self.api.show();
++            }
++            Act::Redraw => self.draw(),
++            Act::Key(_) => {
++                self.motor.play(haptic::TICK);
++                let mut out = [0u8; 64];
++                let n = self.search.key(a, &mut out, model());
++                if n > 0 {
++                    self.request(&out[..n]);
++                    self.draw();
++                } else {
++                    self.search.redraw_query(self.api);
++                    self.api.show();
++                }
++            }
 +        }
 +    }
 +
 +    fn scroll(&mut self, d: i16) -> bool {
-+        let (n, shown) = self.rows();
++        let m = model();
++        let (n, shown, step) = match self.screen {
++            Screen::Search => return self.search.crown(d.signum() as i32, m),
++            Screen::Mode(_) => return false,
++            Screen::Routes => (m.n_opts, J_ROWS, 1),
++            Screen::Detail(_) => (m.got_lines, 5, 2),
++        };
 +        let max = n.saturating_sub(shown);
-+        let t = (self.top as i32 + d.signum() as i32).clamp(0, max as i32) as usize;
++        let t = (self.top as i32 + d.signum() as i32 * step).clamp(0, max as i32) as usize;
 +        let moved = t != self.top;
 +        self.top = t;
-+        if moved {
-+            self.motor.play(haptic::TICK);
-+        }
 +        moved
 +    }
 +
 +    fn tap(&mut self, x: i32, y: i32) {
 +        let m = model();
-+        let row = |y0: i32, pitch: i32, h: i32| -> Option<usize> {
-+            let d = y - y0;
-+            (d >= 0 && d % pitch <= h).then(|| (d / pitch) as usize)
-+        };
 +        match self.screen {
-+            Screen::Places => {
-+                if (MIC_Y - 8..MIC_Y + MIC_H + 4).contains(&y) && (x - C).abs() < MIC_W + 10 {
-+                    self.motor.play(haptic::TICK);
-+                    self.dict.start(self.api, false);
-+                    self.draw();
-+                    return;
-+                }
-+                let Some(r) = row(P_Y, P_PITCH, P_H) else { return };
-+                let i = self.top + r;
-+                if r >= P_ROWS || i >= m.n_places {
++            Screen::Search => self.tap_search(x, y),
++            Screen::Mode(p) => {
++                let Some(k) = M_Y.iter().position(|&t| (t..t + M_H).contains(&y)) else { return };
++                if (x - C).abs() > M_W + 20 {
 +                    return;
 +                }
 +                self.motor.play(haptic::TICK);
 +                m.n_opts = 0;
-+                m.to.set(m.places[i].get().as_bytes());
++                m.mode = MODES[k].0;
++                m.to.set(m.places[p].get().as_bytes());
 +                m.status.set("Finding routes\u{2026}".as_bytes());
++                self.place = Some(p);
 +                self.go(Screen::Routes);
-+                self.request(&[b'J', b'0' + i as u8]);
++                self.request(&[b'J', b'0' + p as u8, b'\t', MODES[k].0]);
 +                self.draw();
 +            }
 +            Screen::Routes => {
@@ -564,21 +604,79 @@ index 0000000..cff5e66
 +                    self.draw();
 +                    return;
 +                }
-+                let Some(r) = row(J_Y, J_PITCH, J_H) else { return };
-+                let i = self.top + r;
-+                if r >= J_ROWS || i >= m.n_opts || !m.opts[i].ready {
++                let d = y - J_Y;
++                if d < 0 || d % J_PITCH > J_H {
++                    return;
++                }
++                let i = self.top + (d / J_PITCH) as usize;
++                if i >= m.n_opts || !m.opts[i].ready {
 +                    return;
 +                }
 +                self.motor.play(haptic::TICK);
-+                self.go(Screen::Steps(i));
-+                self.request(&[b'A', b'0' + i as u8]);
++                if m.detail != i {
++                    m.n_lines = 0;
++                    m.got_lines = 0;
++                }
++                self.go(Screen::Detail(i));
++                self.ask_detail(i);
 +                self.draw();
 +            }
-+            Screen::Steps(i) => {
++            Screen::Detail(i) => {
 +                if y < HEAD {
 +                    self.motor.play(haptic::TICK);
-+                    self.request(&[b'A', b'0' + i as u8]);
++                    self.ask_detail(i);
 +                }
++            }
++        }
++    }
++
++    fn tap_search(&mut self, x: i32, y: i32) {
++        let api = self.api;
++        let m = model();
++        match self.search.screen {
++            Typing::Voice => {
++                let o = self.search.dict.tap(api, x, y);
++                if self.search.voice_out(o) {
++                    self.draw();
++                }
++            }
++            _ if self.search.on_query(x, y) => {
++                // the typed words on the rotary keyboard: back to the keys
++                self.motor.play(haptic::TICK);
++                self.search.to_keys();
++                self.draw();
++            }
++            Typing::Keys => {
++                let mut out = [0u8; 64];
++                match self.search.keys_down(api, x, y, &mut out, m) {
++                    Tap::Shown => api.show(),
++                    Tap::Typed => {
++                        self.motor.play(haptic::TICK);
++                        api.show();
++                    }
++                    Tap::Redraw => {
++                        self.motor.play(haptic::TICK);
++                        self.draw();
++                    }
++                    Tap::Send(n) => {
++                        self.motor.play(haptic::TICK);
++                        self.request(&out[..n]);
++                        self.draw();
++                    }
++                }
++            }
++            Typing::Dial => {
++                let mut sf = api;
++                let a = self.search.dial.down(&mut sf, x, y, api.now());
++                self.dial_act(a);
++            }
++            Typing::Start | Typing::List => {
++                let Some(id) = self.search.hit(x, y, m) else { return };
++                self.motor.play(haptic::TICK);
++                if let Some(p) = self.search.act(id) {
++                    self.go(Screen::Mode(p));
++                }
++                self.draw();
 +            }
 +        }
 +    }
@@ -590,66 +688,16 @@ index 0000000..cff5e66
 +
 +    fn draw(&mut self) {
 +        let mut s = self.api;
-+        if self.dict.active() {
-+            self.dict.draw(&mut s);
-+            self.api.show();
-+            self.due = None;
-+            self.drawn_at = self.api.now();
-+            return;
-+        }
 +        Surface::rect(&mut s, 0, 0, SIZE, SIZE, 0);
 +        match self.screen {
-+            Screen::Places => self.draw_places(&mut s),
++            Screen::Search => self.search.draw(self.api, model()),
++            Screen::Mode(p) => draw_mode(&mut s, p),
 +            Screen::Routes => self.draw_routes(&mut s),
-+            Screen::Steps(i) => self.draw_steps(&mut s, i),
++            Screen::Detail(i) => self.draw_detail(&mut s, i),
 +        }
 +        self.api.show();
 +        self.due = None;
 +        self.drawn_at = self.api.now();
-+    }
-+
-+    fn draw_places(&self, s: &mut impl Surface) {
-+        let m = model();
-+        let title = if m.title.is_empty() { "Where to?" } else { m.title.get() };
-+        header(s, 42, title, WHITE);
-+        // the voice button
-+        rrect(s, C - MIC_W, MIC_Y, 2 * MIC_W, MIC_H, MIC_H / 2, Rgb(0x30, 0xD1, 0x58), BLACK);
-+        dictate::mic_icon(s, C - MIC_W + 30, MIC_Y + MIC_H / 2 + 1, 0, 1);
-+        font::draw(s, C - MIC_W + 54, MIC_Y + 12, if self.searched { "Say it again" } else { "Say where to" }, 0);
-+        if !m.have_places || m.n_places == 0 {
-+            let t = if !m.status.is_empty() {
-+                m.status.get()
-+            } else if self.searched {
-+                "Nothing found"
-+            } else if m.have_places {
-+                "Say where, or save Home, Work\u{2026} in CMF Map"
-+            } else {
-+                "Asking your phone\u{2026}"
-+            };
-+            wrapped(s, 200, t, GREY);
-+        }
-+        for r in 0..P_ROWS {
-+            let i = self.top + r;
-+            if i >= m.n_places {
-+                break;
-+            }
-+            let y = P_Y + r as i32 * P_PITCH;
-+            let (x0, x1) = chord(y, y + P_H, 18);
-+            rrect(s, x0, y, x1 - x0, P_H, P_H / 2, CARD, BLACK);
-+            let name = m.places[i].get();
-+            let dot = DOTS[i % DOTS.len()];
-+            disc(s, x0 + 30, y + P_H / 2, 15, dot, CARD);
-+            let first = name.char_indices().nth(1).map_or(name, |(k, _)| &name[..k]);
-+            font::centre(s, x0 + 30, y + P_H / 2 - 10, first, 0);
-+            let detail = m.details[i].get();
-+            if detail.is_empty() {
-+                font::fitted(s, x0 + 56, y + P_H / 2 - 11, name, x1 - x0 - 76, WHITE);
-+            } else {
-+                font::fitted(s, x0 + 56, y + 6, name, x1 - x0 - 76, WHITE);
-+                font::fitted(s, x0 + 56, y + 31, detail, x1 - x0 - 76, GREY);
-+            }
-+        }
-+        font::centre(s, C, 398, "Powered by TfL", GREY);
 +    }
 +
 +    fn draw_routes(&self, s: &mut impl Surface) {
@@ -665,7 +713,12 @@ index 0000000..cff5e66
 +        if !m.status.is_empty() {
 +            header(s, 64, m.status.get(), AMBER);
 +        } else {
-+            header(s, 64, "Tap here to update", GREY);
++            let by = match m.mode {
++                b't' => "By train \u{b7} tap to update",
++                b'b' => "By bus \u{b7} tap to update",
++                _ => "Tap here to update",
++            };
++            header(s, 64, by, GREY);
 +        }
 +        let clock = self.clock();
 +        let now_ms = self.api.now();
@@ -694,15 +747,17 @@ index 0000000..cff5e66
 +                font::draw(s, x1 - 22 - w, y + 10, b.get(), c);
 +            }
 +            badges(s, x0 + 22, y + 40, x1 - 18, o);
-+            // the next departures at its first stop, else when it leaves and arrives
++            // the next departures at its first stop, else when it goes, from where
 +            let mut b = Buf::new();
 +            let mut c = GREY;
-+            if let Some(st) = o.steps[..o.n_steps as usize].iter().find(|st| st.n_live > 0) {
-+                if live_text(&mut b, st, now_ms) {
-+                    c = GREEN;
++            if live_text(&mut b, &o.live[..o.n_live as usize], o.live_at, now_ms) {
++                c = GREEN;
++                if !o.from.is_empty() {
++                    b.s(" \u{b7} ").s(o.from.get());
 +                }
-+            }
-+            if b.n == 0 && o.start != NONE && o.end != NONE {
++            } else if o.first != NONE {
++                b.hm(o.first).s(" from ").s(o.from.get());
++            } else if o.start != NONE && o.end != NONE {
 +                b.hm(o.start).s(" - ").hm(o.end);
 +            }
 +            font::fitted(s, x0 + 24, y + 74, b.get(), x1 - x0 - 70, c);
@@ -714,13 +769,12 @@ index 0000000..cff5e66
 +        }
 +    }
 +
-+    fn draw_steps(&mut self, s: &mut impl Surface, i: usize) {
++    fn draw_detail(&mut self, s: &mut impl Surface, i: usize) {
 +        let m = model();
 +        let o = &m.opts[i];
-+        let clock = self.clock();
 +        let mut b = Buf::new();
 +        let mut c = WHITE;
-+        match clock {
++        match self.clock() {
 +            Some((now, sec)) if o.start != NONE => {
 +                let lv = mins_until(o.start, now, sec);
 +                c = leave(&mut b, lv, true);
@@ -741,61 +795,123 @@ index 0000000..cff5e66
 +            b.s(" \u{b7} arrive ").hm(o.end);
 +        }
 +        header(s, 64, b.get(), GREY);
-+        if o.n_steps == 0 {
-+            wrapped(s, 190, "Loading steps\u{2026}", GREY);
++        if m.detail != i || m.got_lines == 0 {
++            let t = if m.status.is_empty() { "Getting the route\u{2026}" } else { m.status.get() };
++            wrapped(s, 200, t, GREY);
 +            return;
 +        }
 +        let now = self.api.now();
-+        for r in 0..S_ROWS + 1 {
-+            let k = self.top + r;
-+            if k >= o.n_steps as usize {
++        let mut y = B_Y;
++        for k in self.top..m.got_lines {
++            let l = &m.lines[k];
++            let h = height(l.style);
++            if y + h > B_END {
 +                break;
 +            }
-+            let st = &o.steps[k];
-+            let y = S_Y + r as i32 * S_PITCH;
-+            if y > 400 {
-+                break;
-+            }
-+            let (x0, x1) = chord(y, (y + S_H).min(440), 16);
-+            // the line's colour down the left; dashes for a walk
-+            // the rows line up (the round edge permitting)
-+            let bx = (x0 + 8).max(64);
-+            if st.kind == b'W' {
-+                let mut d = y + 4;
-+                while d < (y + S_H - 4).min(436) {
-+                    s.rect(bx, d, 6, 6, WALK.rgb565());
-+                    d += 12;
-+                }
-+            } else {
-+                s.rect(bx, y + 2, 6, (S_H - 4).min(440 - y), st.colour.rgb565());
-+            }
-+            let tx = bx + 20;
-+            let w = x1 - tx - 6;
-+            font::fitted(s, tx, y + 2, st.title.get(), w, WHITE);
-+            font::fitted(s, tx, y + 28, st.detail.get(), w, GREY);
-+            let mut b = Buf::new();
-+            let mut c = GREY;
-+            if live_text(&mut b, st, now) {
-+                c = GREEN;
-+            }
-+            if b.n == 0 {
-+                if st.at != NONE {
-+                    b.hm(st.at).s(" \u{b7} ");
-+                }
-+                b.num(st.mins as i32).s(" min");
-+            }
-+            if y + 54 <= 410 {
-+                font::fitted(s, tx, y + 54, b.get(), w, c);
-+            }
++            draw_line(s, l, y, h, m.lines_at, now);
++            y += h;
 +        }
 +    }
 +}
 +
-+/// "Next 2 · 9 · 15 min": a step's live departures as they count down; false (and nothing) when none are left.
-+fn live_text(b: &mut Buf, st: &crate::model::Step, now: u32) -> bool {
++/// Train, bus or any.
++fn draw_mode(s: &mut impl Surface, p: usize) {
++    let m = model();
++    let mut t = Buf::new();
++    t.s("To ").s(m.places[p].get());
++    header(s, 40, t.get(), WHITE);
++    header(s, 66, "How do you want to go?", GREY);
++    for (k, &(_, colour, name, what)) in MODES.iter().enumerate() {
++        let y = M_Y[k];
++        rrect(s, C - M_W, y, 2 * M_W, M_H, 26, CARD, BLACK);
++        disc(s, C - M_W + 40, y + M_H / 2, 18, colour, CARD);
++        font::draw(s, C - M_W + 74, y + 12, name, WHITE);
++        font::fitted(s, C - M_W + 74, y + 40, what, 2 * M_W - 90, GREY);
++    }
++}
++
++/// A route's line: how tall it is.
++fn height(style: u8) -> i32 {
++    match style {
++        b'W' | b'H' | b'A' => 44,
++        b'B' | b'G' => 40,
++        b'S' => 26,
++        _ => 28,
++    }
++}
++
++/// One line of a route in full: Citymapper's column, the line's colour down it with the stops on it.
++fn draw_line(s: &mut impl Surface, l: &Line, y: i32, h: i32, at: u32, now: u32) {
++    let (_, x1) = chord(y, y + h, 16);
++    let rx = x1.min(400);
++    let c = l.colour.rgb565();
++    let mid = y + h / 2;
++    // the right-hand text: a departure counts down
++    let mut b = Buf::new();
++    let (right, rc) = if l.style == b'N' {
++        let mins = live_mins(l.secs, at, now);
++        if mins <= 0 {
++            b.s("due");
++        } else {
++            b.num(mins).s(" min");
++        }
++        (b.get(), GREEN)
++    } else {
++        (l.right.get(), if matches!(l.style, b'H' | b'G' | b'A' | b'W') { WHITE } else { GREY })
++    };
++    let rw = font::width(right);
++    let tw = rx - TX - rw - 10;
++    let ty = mid - 11;
++    match l.style {
++        b'W' => {
++            walker(s, LX - 6, mid - 10, BLACK);
++            font::fitted(s, TX, ty, l.text.get(), tw, WHITE);
++        }
++        b'H' => {
++            rrect(s, LX - 12, mid - 12, 24, 24, 6, l.colour, BLACK);
++            font::fitted(s, TX, ty, l.text.get(), tw, WHITE);
++        }
++        b'B' | b'G' => {
++            // where to get on (the line goes down from it) and off (it ends there)
++            if l.style == b'B' {
++                s.rect(LX - 2, mid, 4, y + h - mid, c);
++            } else {
++                s.rect(LX - 2, y, 4, mid - y, c);
++            }
++            disc(s, LX, mid, 9, l.colour, BLACK);
++            disc(s, LX, mid, 4, Rgb(0, 0, 0), l.colour);
++            font::fitted(s, TX, ty, l.text.get(), tw, WHITE);
++        }
++        b'S' => {
++            s.rect(LX - 2, y, 4, h, c);
++            disc(s, LX, mid, 4, l.colour, BLACK);
++            font::fitted(s, TX, ty, l.text.get(), tw, SOFT);
++        }
++        b'X' => {
++            s.rect(LX - 2, y, 4, h, c);
++            font::fitted(s, TX, ty, l.text.get(), tw, GREY);
++        }
++        b'A' => {
++            disc(s, LX, mid, 10, Rgb(0x30, 0xD1, 0x58), BLACK);
++            font::fitted(s, TX, ty, l.text.get(), tw, WHITE);
++        }
++        b'N' => {
++            font::fitted(s, TX, ty, l.text.get(), tw, SOFT);
++        }
++        _ => {
++            font::fitted(s, TX, ty, l.text.get(), tw, GREY);
++        }
++    }
++    if !right.is_empty() {
++        font::draw(s, rx - rw, ty, right, rc);
++    }
++}
++
++/// "Next 2 · 9 · 15 min": live departures as they count down; false (and nothing) when none are left.
++fn live_text(b: &mut Buf, live: &[u16], at: u32, now: u32) -> bool {
 +    let mut any = false;
-+    for v in &st.live[..st.n_live as usize] {
-+        let mins = live_mins(*v, st.live_at, now);
++    for v in live {
++        let mins = live_mins(*v, at, now);
 +        if mins < 0 {
 +            continue;
 +        }
@@ -844,7 +960,7 @@ index 0000000..cff5e66
 +}
 +
 +/// The legs as Citymapper shows them: a walker and minutes, coloured pills for lines.
-+fn badges(s: &mut impl Surface, x: i32, y: i32, end: i32, o: &crate::model::Opt) {
++fn badges(s: &mut impl Surface, x: i32, y: i32, end: i32, o: &Opt) {
 +    let mut x = x;
 +    for (k, l) in o.legs[..o.n_legs as usize].iter().enumerate() {
 +        if k > 0 {
@@ -858,7 +974,7 @@ index 0000000..cff5e66
 +            return;
 +        }
 +        if l.kind == b'W' {
-+            walker(s, x, y + 4);
++            walker(s, x, y + 4, CARD);
 +            font::draw(s, x + 15, y + 3, label, GREY);
 +        } else {
 +            rrect(s, x, y, w, 28, 8, l.colour, CARD);
@@ -871,27 +987,28 @@ index 0000000..cff5e66
 +}
 +
 +/// A small walking figure in a 12×20 box.
-+fn walker(s: &mut impl Surface, x: i32, y: i32) {
-+    disc(s, x + 7, y + 3, 3, WALK, CARD);
-+    line(s, x + 6, y + 7, x + 5, y + 13, 2, WALK, CARD);
-+    line(s, x + 5, y + 13, x + 2, y + 20, 2, WALK, CARD);
-+    line(s, x + 5, y + 13, x + 9, y + 20, 2, WALK, CARD);
-+    line(s, x + 6, y + 9, x + 2, y + 12, 2, WALK, CARD);
-+    line(s, x + 6, y + 9, x + 10, y + 11, 2, WALK, CARD);
++fn walker(s: &mut impl Surface, x: i32, y: i32, bg: Rgb) {
++    disc(s, x + 7, y + 3, 3, WALK, bg);
++    line(s, x + 6, y + 7, x + 5, y + 13, 2, WALK, bg);
++    line(s, x + 5, y + 13, x + 2, y + 20, 2, WALK, bg);
++    line(s, x + 5, y + 13, x + 9, y + 20, 2, WALK, bg);
++    line(s, x + 6, y + 9, x + 2, y + 12, 2, WALK, bg);
++    line(s, x + 6, y + 9, x + 10, y + 11, 2, WALK, bg);
 +}
 diff --git a/sdk/examples/transit/src/main.rs b/sdk/examples/transit/src/main.rs
 new file mode 100644
-index 0000000..fa2505c
+index 0000000..96a6cfd
 --- /dev/null
 +++ b/sdk/examples/transit/src/main.rs
-@@ -0,0 +1,16 @@
+@@ -0,0 +1,19 @@
 +#![cfg_attr(any(target_os = "none", wp2_sim), no_main, cfg_attr(target_os = "none", no_std))]
 +
-+//! Transit: London journeys to your saved places, on the watch. Pick a place (Home, Work…), see the routes from
-+//! where you are now (CMF Map plans them with TfL's Journey Planner), tap one for its steps: walk, which bus or line,
-+//! where to get off, when to leave, and the next live departures at the stop. `model.rs` has the protocol.
++//! Transit: Citymapper's basic flow on the watch, for London. Where to (typed on Navigation's keyboard or dial, said,
++//! or a saved or recent place), train, bus or any, then the routes from where you are (CMF Map plans them with TfL's
++//! Journey Planner) with the next live departures; tap one for it in full: the walk, the line and its platform, the
++//! next trains and where they go, every stop, where to get off. `model.rs` has the protocol.
 +//!
-+//! Button: back (steps → routes → places → exit). Crown: scroll. Tap the title to update.
++//! Button: back. Crown: scroll. Tap the title to update.
 +
 +#[cfg_attr(not(any(target_os = "none", wp2_sim)), allow(dead_code))]
 +mod model;
@@ -901,39 +1018,42 @@ index 0000000..fa2505c
 +
 +#[cfg(any(target_os = "none", wp2_sim))]
 +mod app;
++#[cfg(any(target_os = "none", wp2_sim))]
++mod search;
 diff --git a/sdk/examples/transit/src/model.rs b/sdk/examples/transit/src/model.rs
 new file mode 100644
-index 0000000..412a0e7
+index 0000000..425b5ff
 --- /dev/null
 +++ b/sdk/examples/transit/src/model.rs
-@@ -0,0 +1,383 @@
+@@ -0,0 +1,403 @@
 +//! Transit's state and its messages (no drawing here, so host tests can run it).
 +//!
 +//! Phone → watch (CMF Map TransitService, HubKit TransitProto). Text fields are split by a tab; a number is ASCII.
-+//! - `P<n>\t<title>`: a list of n places follows, under `title` (the saved and recent ones: "Where to?"; or what a
-+//!   search found); `p<i>\t<name>\t<detail>`: place i (detail: an address, or empty).
++//! - `P<n>\t<title>`: a list of n places follows (the saved and recent ones, or what a search found);
++//!   `p<i>\t<name>\t<detail>`: place i (detail: an address, or empty).
 +//! - `E<text>`: what the phone is doing, or why it couldn't (shown on the screen that waits for it).
-+//! - `J<n>\t<to>`: n journey options to `to` follow (the old ones go).
-+//! - `j<i>\t<mins>\t<start>\t<end>\t<steps>\t<flags>\t<leg>...`: option i. start/end: local minutes of the day
-+//!   (0..1440) to leave and to arrive; flags: `d` when a line on it is disrupted; each leg is `<kind><RRGGBB><label>`.
-+//! - `s<i>\t<k>\t<kind><RRGGBB>\t<mins>\t<at>\t<title>\t<detail>`: step k of option i; at: local minutes of the day
-+//!   it starts (or empty).
-+//! - `l<i>\t<k>\t<secs>,<secs>,...`: live departures at step k's stop, seconds from now.
++//! - `J<n>\t<to>\t<mode>`: n routes to `to` follow (the old ones go); mode: t train, b bus, a any.
++//! - `j<i>\t<mins>\t<start>\t<end>\t<first>\t<flags>\t<from>\t<leg>...`: route i. start/end: local minutes of the
++//!   day (0..1440) to leave and to arrive; first: when its first train or bus goes, from `from`; flags: `d` when a
++//!   line on it is disrupted; each leg is `<kind><RRGGBB><label>` (kinds below).
++//! - `l<i>\t<secs>,<secs>,...`: route i's next live departures at its first stop, seconds from now.
++//! - `D<i>\t<n>`: route i's details follow as n lines; `d<k>\t<style><RRGGBB>\t<text>\t<right>`: line k. Styles:
++//!   `W` a walk, `H` a ride (its line and way), `T` a note (the platform), `N` a next departure (right: seconds from
++//!   now), `B` where to get on, `S` a stop on the way, `X` how many stops, `G` where to get off, `A` arrive.
 +//!
 +//! Kinds: W walk, B bus, T Tube, E Elizabeth line, O Overground, D DLR, R National Rail, M tram, X other.
 +//!
-+//! Watch → phone: `R` (the saved and recent places), `Q<text>` (search for a place: the words said), `J<i>`
-+//! (journeys from here to place i of the list shown), `F` (plan the last one again), `A<i>` (live departures for
-+//! option i again).
++//! Watch → phone: `R` (the saved and recent places), `Q<text>` (search), `J<i>\t<mode>` (routes from here to
++//! place i of the list shown), `F` (the last routes again), `O<i>` (route i's details, live departures fresh).
 +
 +use cmf_wp2_ui::color::Rgb;
 +use cmf_wp2_ui::text::fit;
 +
 +pub const PLACES: usize = 8;
 +pub const OPTS: usize = 5;
-+pub const STEPS: usize = 10;
 +pub const LEGS: usize = 6;
 +pub const LIVE: usize = 3;
++pub const LINES: usize = 64;
 +/// No time given.
 +pub const NONE: u16 = 0xFFFF;
 +
@@ -977,47 +1097,22 @@ index 0000000..412a0e7
 +}
 +
 +#[derive(Clone, Copy)]
-+pub struct Step {
-+    pub kind: u8,
-+    pub colour: Rgb,
-+    pub mins: u16,
-+    pub at: u16,
-+    pub title: Str<48>,
-+    pub detail: Str<56>,
-+    /// live departures: seconds from `live_at` (watch ms)
-+    pub live: [u16; LIVE],
-+    pub n_live: u8,
-+    pub live_at: u32,
-+}
-+
-+impl Step {
-+    const fn new() -> Self {
-+        Step {
-+            kind: b'X',
-+            colour: Rgb(0x80, 0x80, 0x80),
-+            mins: 0,
-+            at: NONE,
-+            title: Str::new(),
-+            detail: Str::new(),
-+            live: [0; LIVE],
-+            n_live: 0,
-+            live_at: 0,
-+        }
-+    }
-+}
-+
-+#[derive(Clone, Copy)]
 +pub struct Opt {
 +    pub mins: u16,
 +    pub start: u16,
 +    pub end: u16,
++    /// when the first train or bus goes, and from where
++    pub first: u16,
++    pub from: Str<28>,
 +    pub disrupted: bool,
 +    pub legs: [Leg; LEGS],
 +    pub n_legs: u8,
-+    pub steps: [Step; STEPS],
-+    pub n_steps: u8,
 +    /// `j` came for it
 +    pub ready: bool,
++    /// live departures at the first stop: seconds from `live_at` (watch ms)
++    pub live: [u16; LIVE],
++    pub n_live: u8,
++    pub live_at: u32,
 +}
 +
 +impl Opt {
@@ -1026,13 +1121,33 @@ index 0000000..412a0e7
 +            mins: 0,
 +            start: NONE,
 +            end: NONE,
++            first: NONE,
++            from: Str::new(),
 +            disrupted: false,
 +            legs: [Leg::new(); LEGS],
 +            n_legs: 0,
-+            steps: [Step::new(); STEPS],
-+            n_steps: 0,
 +            ready: false,
++            live: [0; LIVE],
++            n_live: 0,
++            live_at: 0,
 +        }
++    }
++}
++
++/// One line of a route's details.
++#[derive(Clone, Copy)]
++pub struct Line {
++    pub style: u8,
++    pub colour: Rgb,
++    pub text: Str<44>,
++    pub right: Str<12>,
++    /// `N`: seconds from `Model::lines_at`
++    pub secs: u16,
++}
++
++impl Line {
++    const fn new() -> Self {
++        Line { style: b'T', colour: Rgb(0x80, 0x80, 0x80), text: Str::new(), right: Str::new(), secs: 0 }
 +    }
 +}
 +
@@ -1040,14 +1155,22 @@ index 0000000..412a0e7
 +    pub places: [Str<32>; PLACES],
 +    pub details: [Str<40>; PLACES],
 +    pub n_places: usize,
-+    /// the list's title
-+    pub title: Str<32>,
 +    /// the places came
 +    pub have_places: bool,
++    pub title: Str<32>,
 +    pub to: Str<32>,
++    /// t train, b bus, a any
++    pub mode: u8,
 +    pub opts: [Opt; OPTS],
 +    pub n_opts: usize,
 +    pub status: Str<72>,
++    /// the route the lines are for (usize::MAX: none)
++    pub detail: usize,
++    pub lines: [Line; LINES],
++    pub n_lines: usize,
++    /// lines that came so far
++    pub got_lines: usize,
++    pub lines_at: u32,
 +}
 +
 +/// What a message changed.
@@ -1055,12 +1178,12 @@ index 0000000..412a0e7
 +pub enum Effect {
 +    Nothing,
 +    Places,
-+    /// new journey options (back to the top of the list)
++    /// new routes (back to the top of the list)
 +    Journeys,
-+    /// an option, a step or the status: redraw
++    /// a route, live times or the status: redraw
 +    Changed,
-+    /// live departures for option i
-+    Live(usize),
++    /// route details (all of them once `got_lines == n_lines`)
++    Detail,
 +}
 +
 +fn num(f: &[u8]) -> Option<u16> {
@@ -1104,12 +1227,18 @@ index 0000000..412a0e7
 +            places: [Str::new(); PLACES],
 +            details: [Str::new(); PLACES],
 +            n_places: 0,
-+            title: Str::new(),
 +            have_places: false,
++            title: Str::new(),
 +            to: Str::new(),
++            mode: b'a',
 +            opts: [Opt::new(); OPTS],
 +            n_opts: 0,
 +            status: Str::new(),
++            detail: usize::MAX,
++            lines: [Line::new(); LINES],
++            n_lines: 0,
++            got_lines: 0,
++            lines_at: 0,
 +        }
 +    }
 +
@@ -1149,12 +1278,12 @@ index 0000000..412a0e7
 +                let Some(n) = f.next().and_then(num) else { return Effect::Nothing };
 +                self.n_opts = (n as usize).min(OPTS);
 +                for o in self.opts.iter_mut() {
-+                    o.ready = false;
-+                    o.n_legs = 0;
-+                    o.n_steps = 0;
++                    *o = Opt::new();
 +                }
 +                self.to.set(f.next().unwrap_or(b""));
++                self.mode = f.next().and_then(|m| m.first().copied()).unwrap_or(b'a');
 +                self.status.set(b"");
++                self.detail = usize::MAX;
 +                Effect::Journeys
 +            }
 +            b'j' => {
@@ -1167,8 +1296,9 @@ index 0000000..412a0e7
 +                o.mins = f.next().and_then(num).unwrap_or(0);
 +                o.start = f.next().and_then(num).unwrap_or(NONE);
 +                o.end = f.next().and_then(num).unwrap_or(NONE);
-+                o.n_steps = f.next().and_then(num).map_or(0, |n| (n as usize).min(STEPS) as u8);
++                o.first = f.next().and_then(num).unwrap_or(NONE);
 +                o.disrupted = f.next().is_some_and(|x| x.contains(&b'd'));
++                o.from.set(f.next().unwrap_or(b""));
 +                o.n_legs = 0;
 +                for l in f {
 +                    if o.n_legs as usize == LEGS {
@@ -1185,46 +1315,53 @@ index 0000000..412a0e7
 +                o.ready = true;
 +                Effect::Changed
 +            }
-+            b's' => {
-+                let (Some(i), Some(k)) = (f.next().and_then(num), f.next().and_then(num)) else {
-+                    return Effect::Nothing;
-+                };
-+                let (i, k) = (i as usize, k as usize);
-+                if i >= self.n_opts || k >= self.opts[i].n_steps as usize {
-+                    return Effect::Nothing;
-+                }
-+                let Some((kind, colour, _)) = f.next().and_then(kind_colour) else { return Effect::Nothing };
-+                let s = &mut self.opts[i].steps[k];
-+                s.kind = kind;
-+                s.colour = colour;
-+                s.mins = f.next().and_then(num).unwrap_or(0);
-+                s.at = f.next().and_then(num).unwrap_or(NONE);
-+                s.title.set(f.next().unwrap_or(b""));
-+                s.detail.set(f.next().unwrap_or(b""));
-+                s.n_live = 0;
-+                Effect::Changed
-+            }
 +            b'l' => {
-+                let (Some(i), Some(k)) = (f.next().and_then(num), f.next().and_then(num)) else {
-+                    return Effect::Nothing;
-+                };
-+                let (i, k) = (i as usize, k as usize);
-+                if i >= self.n_opts || k >= self.opts[i].n_steps as usize {
++                let Some(i) = f.next().and_then(num) else { return Effect::Nothing };
++                let i = i as usize;
++                if i >= self.n_opts {
 +                    return Effect::Nothing;
 +                }
-+                let s = &mut self.opts[i].steps[k];
-+                s.n_live = 0;
-+                s.live_at = now;
++                let o = &mut self.opts[i];
++                o.n_live = 0;
++                o.live_at = now;
 +                for v in f.next().unwrap_or(b"").split(|&b| b == b',') {
-+                    if s.n_live as usize == LIVE {
++                    if o.n_live as usize == LIVE {
 +                        break;
 +                    }
 +                    if let Some(v) = num(v) {
-+                        s.live[s.n_live as usize] = v;
-+                        s.n_live += 1;
++                        o.live[o.n_live as usize] = v;
++                        o.n_live += 1;
 +                    }
 +                }
-+                Effect::Live(i)
++                Effect::Changed
++            }
++            b'D' => {
++                let (Some(i), Some(n)) = (f.next().and_then(num), f.next().and_then(num)) else {
++                    return Effect::Nothing;
++                };
++                self.detail = i as usize;
++                self.n_lines = (n as usize).min(LINES);
++                self.got_lines = 0;
++                self.lines_at = now;
++                self.status.set(b"");
++                Effect::Detail
++            }
++            b'd' => {
++                let Some(k) = f.next().and_then(num) else { return Effect::Nothing };
++                let k = k as usize;
++                if k >= self.n_lines {
++                    return Effect::Nothing;
++                }
++                let Some((style, colour, _)) = f.next().and_then(kind_colour) else { return Effect::Nothing };
++                let l = &mut self.lines[k];
++                l.style = style;
++                l.colour = colour;
++                l.text.set(f.next().unwrap_or(b""));
++                let right = f.next().unwrap_or(b"");
++                l.secs = if style == b'N' { num(right).unwrap_or(0) } else { 0 };
++                l.right.set(right);
++                self.got_lines = self.got_lines.max(k + 1);
++                Effect::Detail
 +            }
 +            _ => Effect::Nothing,
 +        }
@@ -1254,30 +1391,32 @@ index 0000000..412a0e7
 +    use super::*;
 +
 +    #[test]
-+    fn journeys() {
++    fn routes_and_details() {
 +        let mut m = Model::new();
 +        assert_eq!(m.apply(b"P2\tWhere to?", 0), Effect::Places);
 +        m.apply(b"p0\tHome", 0);
 +        m.apply(b"p1\tUni\t70 Cowcaddens Road", 0);
 +        assert_eq!((m.title.get(), m.places[1].get(), m.details[1].get()), ("Where to?", "Uni", "70 Cowcaddens Road"));
-+        assert!(m.details[0].is_empty());
-+        assert_eq!(m.apply(b"J2\tHome", 0), Effect::Journeys);
-+        m.apply(b"j0\t24\t540\t564\t3\td\tW808080 6\tBDC241F139\tW808080 8", 0);
++        assert_eq!(m.apply(b"J2\tEarl's Court\tt", 0), Effect::Journeys);
++        assert_eq!(m.mode, b't');
++        m.apply(b"j0\t48\t480\t528\t485\td\tPlaistow\tW8E8E933\tT00782ADistrict\tW8E8E934", 0);
 +        let o = &m.opts[0];
 +        assert!(o.ready && o.disrupted);
-+        assert_eq!((o.mins, o.start, o.end, o.n_steps, o.n_legs), (24, 540, 564, 3, 3));
-+        assert_eq!(o.legs[1].kind, b'B');
-+        assert_eq!(o.legs[1].colour, Rgb(0xDC, 0x24, 0x1F));
-+        assert_eq!(o.legs[1].label.get(), "139");
-+        m.apply(b"s0\t1\tBDC241F\t21\t541\t139 to Waterloo Station\tGet off at Waterloo \xc2\xb7 16 stops", 0);
-+        assert_eq!(m.opts[0].steps[1].title.get(), "139 to Waterloo Station");
-+        assert_eq!(m.opts[0].steps[1].at, 541);
-+        assert_eq!(m.apply(b"l0\t1\t120,540,900,1200", 5000), Effect::Live(0));
-+        assert_eq!(m.opts[0].steps[1].n_live, 3);
-+        assert_eq!(live_mins(120, 5000, 65_000), 1);
-+        // out of range, bad colour
-+        assert_eq!(m.apply(b"s0\t3\tB000000\t1\t\tx\ty", 0), Effect::Nothing);
-+        assert_eq!(m.apply(b"s0\t2\tBzz0000\t1\t\tx\ty", 0), Effect::Nothing);
++        assert_eq!((o.mins, o.start, o.end, o.first, o.n_legs, o.from.get()), (48, 480, 528, 485, 3, "Plaistow"));
++        assert_eq!((o.legs[1].kind, o.legs[1].colour, o.legs[1].label.get()), (b'T', Rgb(0x00, 0x78, 0x2A), "District"));
++        assert_eq!(m.apply(b"l0\t120,300,480,600", 1000), Effect::Changed);
++        assert_eq!(m.opts[0].n_live, 3);
++        assert_eq!(live_mins(120, 1000, 61_000), 1);
++
++        assert_eq!(m.apply(b"D0\t3", 5000), Effect::Detail);
++        m.apply(b"d0\tH00782A\tDistrict \xc2\xb7 Westbound\t08:05", 5000);
++        m.apply(b"d1\tN00782A\tWimbledon\t130", 5000);
++        assert_eq!((m.detail, m.n_lines, m.got_lines), (0, 3, 2));
++        assert_eq!((m.lines[1].style, m.lines[1].text.get(), m.lines[1].secs), (b'N', "Wimbledon", 130));
++        assert_eq!(m.lines[0].right.get(), "08:05");
++        // out of range, bad colour, a route that isn't there
++        assert_eq!(m.apply(b"d3\tT000000\tx\t", 0), Effect::Nothing);
++        assert_eq!(m.apply(b"d2\tTzz0000\tx\t", 0), Effect::Nothing);
 +        assert_eq!(m.apply(b"j7\t1", 0), Effect::Nothing);
 +    }
 +
@@ -1289,4 +1428,517 @@ index 0000000..412a0e7
 +        assert_eq!(mins_until(5, 1435, 0), 10);
 +        assert_eq!(mins_until(1435, 5, 0), -10);
 +    }
++}
+diff --git a/sdk/examples/transit/src/search.rs b/sdk/examples/transit/src/search.rs
+new file mode 100644
+index 0000000..e969af8
+--- /dev/null
++++ b/sdk/examples/transit/src/search.rs
+@@ -0,0 +1,507 @@
++//! Where to: Navigation's keyboard (examples/nav start.rs, as Spotify's), its rotary dial and voice typing, and the
++//! places to pick from. The start: "Where to?" and the saved and recent places (`R`); typed words: `Q text`, the
++//! places found come back (`P`, `p`: model.rs). A place tapped: the app asks train, bus or any, then plans.
++
++use crate::model::Model;
++use cmf_wp2_app::Api;
++use cmf_wp2_ui::color::{rgb565, Rgb, BLACK};
++use cmf_wp2_ui::dial::{Act, Dial, Key};
++use cmf_wp2_ui::dictate::{Dictate, Out as DictOut};
++use cmf_wp2_ui::draw::{disc, rrect};
++use cmf_wp2_ui::font;
++use cmf_wp2_ui::geom::chord;
++use cmf_wp2_ui::repeat::Repeat;
++use cmf_wp2_ui::{Surface, C};
++
++const QUERY: usize = 40;
++/// the voice typing button, right of the typed words
++const MIC_X: i32 = 404;
++const MIC_Y: i32 = 120;
++
++const W: u16 = 0xFFFF;
++const GREY: u16 = rgb565(0x8E, 0x8E, 0x93);
++const SOFT: u16 = rgb565(0xC8, 0xC8, 0xC8);
++const CARD: Rgb = Rgb(0x1C, 0x1C, 0x1E);
++const WHITE: Rgb = Rgb(0xFF, 0xFF, 0xFF);
++/// place icons, by index
++const DOTS: [Rgb; 4] = [Rgb(0x30, 0xD1, 0x58), Rgb(0x0A, 0x84, 0xFF), Rgb(0xFF, 0x9F, 0x0A), Rgb(0xBF, 0x5A, 0xF2)];
++
++/// Start: the "Where to?" pill, the place rows.
++const WHERE: (i32, i32, i32) = (84, 56, 280);
++const ROWS_Y: i32 = 156;
++const ROW_H: i32 = 62;
++const START_ROWS: usize = 4;
++/// Keys (as Spotify's): rows' tops, key height.
++const ROW_Y: [i32; 4] = [184, 242, 300, 358];
++const KH: i32 = 58;
++const KEYC: Rgb = Rgb(0x2A, 0x2A, 0x2A);
++const RED: Rgb = Rgb(0xD7, 0x19, 0x21);
++/// List: the rows under the query.
++const LIST_Y: i32 = 86;
++const LIST_ROWS: usize = 5;
++
++#[derive(Clone, Copy, PartialEq)]
++pub enum Screen {
++    Start,
++    /// the keyboard
++    Keys,
++    /// the rotary keyboard
++    Dial,
++    /// what the typed words found
++    List,
++    /// voice typing into the query (cmf_wp2_ui::dictate)
++    Voice,
++}
++
++pub struct Search {
++    pub screen: Screen,
++    query: [u8; QUERY],
++    n_query: usize,
++    pub dial: Dial,
++    top: usize,
++    /// the keyboard's numbers and signs
++    sym: bool,
++    /// the key lit since it was typed (till the next touch)
++    lit: Option<K>,
++    pub dict: &'static mut Dictate,
++    /// delete held on the keys: it repeats
++    pub rep: Repeat,
++}
++
++#[derive(Clone, Copy, PartialEq)]
++pub enum K {
++    Ch(u8),
++    Del,
++    Sym,
++    Space,
++    Go,
++    Dial,
++}
++
++/// What a touch on the keyboard did.
++pub enum Tap {
++    /// drawn: show
++    Shown,
++    /// a key typed: tick and show
++    Typed,
++    /// draw the whole screen
++    Redraw,
++    /// send `out[..n]` (the search), then draw the whole screen
++    Send(usize),
++}
++
++impl Search {
++    pub fn new() -> Self {
++        Search {
++            screen: Screen::Start,
++            query: [0; QUERY],
++            n_query: 0,
++            dial: Dial::new(),
++            top: 0,
++            sym: false,
++            lit: None,
++            dict: cmf_wp2_ui::dictate::kept(),
++            rep: Repeat::new(),
++        }
++    }
++
++    // --- drawing (the caller clears the panel and shows)
++
++    pub fn draw(&self, api: &'static Api, m: &Model) {
++        let mut s = api;
++        match self.screen {
++            Screen::Start => self.draw_start(&mut s, m),
++            Screen::Keys => {
++                self.draw_query(&mut s);
++                let sym = self.sym;
++                each_key(sym, |k, _, _, _| draw_key(&mut s, sym, k, false));
++                cmf_wp2_ui::dictate::mic_button(&mut s, MIC_X, MIC_Y);
++            }
++            Screen::Voice => self.dict.draw(&mut s),
++            Screen::Dial => {
++                self.draw_query(&mut s);
++                self.dial.draw(&mut s);
++            }
++            Screen::List => self.draw_list(&mut s, m),
++        }
++    }
++
++    fn draw_start(&self, s: &mut &'static Api, m: &Model) {
++        font::centre(s, C, 36, "Transit", W);
++        let (y, h, w) = WHERE;
++        rrect(s, C - w / 2, y, w, h, h / 2, WHITE, BLACK);
++        font::centre(s, C, y + h / 2 - 12, "Where to?", 0);
++        if m.n_places == 0 {
++            let t = if !m.status.is_empty() {
++                m.status.get()
++            } else if m.have_places {
++                "Save Home, Work\u{2026} in CMF Map, or type where to"
++            } else {
++                "Asking your phone\u{2026}"
++            };
++            let mut lines = [""; 3];
++            let n = font::wrap(t, 300, &mut lines);
++            for (k, l) in lines[..n].iter().enumerate() {
++                centre_fit(s, C, 200 + k as i32 * 28, l, 320, GREY);
++            }
++            return;
++        }
++        for r in 0..START_ROWS {
++            let i = self.top + r;
++            if i >= m.n_places {
++                break;
++            }
++            self.row(s, ROWS_Y + r as i32 * ROW_H, i, m);
++        }
++        if self.top + START_ROWS < m.n_places {
++            centre_fit(s, C, 410, "\u{2026}", 40, GREY);
++        }
++    }
++
++    fn row(&self, s: &mut &'static Api, y: i32, i: usize, m: &Model) {
++        let h = ROW_H - 6;
++        let (x0, x1) = chord(y, y + h, 22);
++        rrect(s, x0, y, x1 - x0, h, 18, CARD, BLACK);
++        let name = m.places[i].get();
++        disc(s, x0 + 28, y + h / 2, 14, DOTS[i % DOTS.len()], CARD);
++        let first = name.char_indices().nth(1).map_or(name, |(k, _)| &name[..k]);
++        font::centre(s, x0 + 28, y + h / 2 - 10, first, 0);
++        let detail = m.details[i].get();
++        let tw = x1 - x0 - 72;
++        if detail.is_empty() {
++            font::fitted(s, x0 + 52, y + h / 2 - 11, name, tw, W);
++        } else {
++            font::fitted(s, x0 + 52, y + 4, name, tw, W);
++            font::fitted(s, x0 + 52, y + 28, detail, tw, GREY);
++        }
++    }
++
++    fn draw_query(&self, s: &mut &'static Api) {
++        let q = core::str::from_utf8(&self.query[..self.n_query]).unwrap_or("");
++        // inside the rotary keyboard's letters when it is up
++        let half = if self.screen == Screen::Dial { 106 } else { 193 };
++        Surface::rect(s, C - half, 100, 2 * half, 40, 0);
++        if q.is_empty() {
++            return centre_fit(s, C, 110, "Where to?", 300, GREY);
++        }
++        // the end of a long query stays in view
++        let max = if self.screen == Screen::Dial { 200 } else { 250 };
++        let mut start = 0;
++        while font::width(&q[start..]) > max && start < q.len() {
++            start += 1;
++            while !q.is_char_boundary(start) {
++                start += 1;
++            }
++        }
++        centre_fit(s, C, 110, &q[start..], max, W);
++    }
++
++    /// On the rotary keyboard, a touch on the typed words: back to the keys.
++    pub fn on_query(&self, x: i32, y: i32) -> bool {
++        self.screen == Screen::Dial && (90..150).contains(&y) && (x - C).abs() < 140
++    }
++
++    pub fn to_keys(&mut self) {
++        self.dial.cancel();
++        self.screen = Screen::Keys;
++    }
++
++    /// A touch on the keyboard: typed at once, the key lit till the next touch (as Spotify's).
++    pub fn keys_down(&mut self, api: &'static Api, x: i32, y: i32, out: &mut [u8; 64], m: &mut Model) -> Tap {
++        let mut s = api;
++        let sym = self.sym;
++        if let Some(old) = self.lit.take() {
++            draw_key(&mut s, sym, old, false);
++        }
++        let mut hit = None;
++        each_key(sym, |k, kx, ky, w| {
++            if (kx..kx + w).contains(&x) && (ky..ky + KH).contains(&y) {
++                hit = Some(k);
++            }
++        });
++        if cmf_wp2_ui::dictate::mic_hit(MIC_X, MIC_Y, x, y) {
++            self.lit = None;
++            self.dict.start(api, false);
++            self.screen = Screen::Voice;
++            return Tap::Redraw;
++        }
++        let Some(k) = hit else { return Tap::Shown };
++        match k {
++            K::Ch(c) if self.n_query < QUERY => {
++                // the first letter a capital, as the dial does
++                self.query[self.n_query] = if self.n_query == 0 { c.to_ascii_uppercase() } else { c };
++                self.n_query += 1;
++            }
++            K::Space if self.n_query > 0 && self.n_query < QUERY && self.query[self.n_query - 1] != b' ' => {
++                self.query[self.n_query] = b' ';
++                self.n_query += 1;
++            }
++            K::Del => {
++                self.n_query = self.n_query.saturating_sub(1);
++                self.rep.start(api.now());
++            }
++            K::Sym => {
++                self.sym = !self.sym;
++                return Tap::Redraw;
++            }
++            K::Dial => {
++                self.dial.shift = self.n_query == 0;
++                self.dial.cancel();
++                self.screen = Screen::Dial;
++                return Tap::Redraw;
++            }
++            K::Go => {
++                let n = self.send_query(out, m);
++                return if n > 0 { Tap::Send(n) } else { Tap::Shown };
++            }
++            _ => {}
++        }
++        self.draw_query(&mut s);
++        draw_key(&mut s, sym, k, true);
++        self.lit = Some(k);
++        Tap::Typed
++    }
++
++    /// `Q text` into `out`, to the list (0: nothing typed).
++    fn send_query(&mut self, out: &mut [u8; 64], m: &mut Model) -> usize {
++        if self.n_query == 0 {
++            return 0;
++        }
++        out[0] = b'Q';
++        out[1..1 + self.n_query].copy_from_slice(&self.query[..self.n_query]);
++        m.n_places = 0;
++        m.status.set("Searching\u{2026}".as_bytes());
++        self.top = 0;
++        self.lit = None;
++        self.dial.cancel();
++        self.screen = Screen::List;
++        1 + self.n_query
++    }
++
++    fn draw_list(&self, s: &mut &'static Api, m: &Model) {
++        let q = core::str::from_utf8(&self.query[..self.n_query]).unwrap_or("");
++        centre_fit(s, C, 44, q, 220, SOFT);
++        if m.n_places == 0 {
++            let t = if m.status.is_empty() { "Nothing found" } else { m.status.get() };
++            centre_fit(s, C, 222, t, 320, GREY);
++            return;
++        }
++        for r in 0..LIST_ROWS {
++            let i = self.top + r;
++            if i >= m.n_places {
++                break;
++            }
++            self.row(s, LIST_Y + r as i32 * (ROW_H + 4), i, m);
++        }
++    }
++
++    // --- input
++
++    /// What a touch at (x, y) is on: 1 "Where to?", 10 + i a place.
++    pub fn hit(&self, x: i32, y: i32, m: &Model) -> Option<u8> {
++        match self.screen {
++            Screen::Start => {
++                let (wy, wh, ww) = WHERE;
++                if (wy - 6..wy + wh + 6).contains(&y) && (x - C).abs() <= ww / 2 + 6 {
++                    return Some(1);
++                }
++                let r = (y - ROWS_Y).div_euclid(ROW_H);
++                let i = self.top as i32 + r;
++                (y >= ROWS_Y && (0..START_ROWS as i32).contains(&r) && (i as usize) < m.n_places).then(|| 10 + i as u8)
++            }
++            Screen::List => {
++                let r = (y - LIST_Y).div_euclid(ROW_H + 4);
++                let i = self.top as i32 + r;
++                (y >= LIST_Y && (0..LIST_ROWS as i32).contains(&r) && (i as usize) < m.n_places).then(|| 10 + i as u8)
++            }
++            Screen::Keys | Screen::Dial | Screen::Voice => None,
++        }
++    }
++
++    /// A tap that was on `id`: the keyboard opens (None), or the place tapped.
++    pub fn act(&mut self, id: u8) -> Option<usize> {
++        match id {
++            1 => {
++                self.n_query = 0;
++                self.sym = false;
++                self.lit = None;
++                self.screen = Screen::Keys;
++                None
++            }
++            10.. => Some(usize::from(id - 10)),
++            _ => None,
++        }
++    }
++
++    /// Delete held on the keys, due again: true when it deleted (drawn: tick and show).
++    pub fn repeat(&mut self, api: &'static Api) -> bool {
++        if self.screen != Screen::Keys || !self.rep.due(api.now()) {
++            return false;
++        }
++        if self.n_query == 0 {
++            self.rep.stop();
++            return false;
++        }
++        self.n_query -= 1;
++        self.draw_query(&mut { api });
++        true
++    }
++
++    /// A key typed on the dial: the words to search for once sent (`Q text`).
++    pub fn key(&mut self, a: Act, out: &mut [u8; 64], m: &mut Model) -> usize {
++        let Act::Key(k) = a else { return 0 };
++        match k {
++            Key::Ch(c) if self.n_query < QUERY => {
++                self.query[self.n_query] = c;
++                self.n_query += 1;
++            }
++            Key::Space if self.n_query > 0 && self.n_query < QUERY => {
++                self.query[self.n_query] = b' ';
++                self.n_query += 1;
++            }
++            Key::Del if self.n_query > 0 => self.n_query -= 1,
++            Key::Send if self.n_query > 0 => return self.send_query(out, m),
++            _ => {}
++        }
++        0
++    }
++
++    /// The typed words again, over what was there (no full redraw).
++    pub fn redraw_query(&self, api: &'static Api) {
++        let mut s = api;
++        self.draw_query(&mut s);
++        self.dial.draw_centre(&mut s);
++    }
++
++    pub fn crown(&mut self, d: i32, m: &Model) -> bool {
++        let shown = match self.screen {
++            Screen::Start => START_ROWS,
++            Screen::List => LIST_ROWS,
++            _ => return false,
++        };
++        let t = (self.top as i32 + d).clamp(0, m.n_places.saturating_sub(shown) as i32) as usize;
++        let moved = t != self.top;
++        self.top = t;
++        moved
++    }
++
++    /// What voice typing did: the words into the query. True: draw again.
++    pub fn voice_out(&mut self, o: DictOut) -> bool {
++        match o {
++            DictOut::None => false,
++            DictOut::Redraw => true,
++            DictOut::Done | DictOut::Cancel => {
++                if o == DictOut::Done {
++                    let t = self.dict.text().trim().trim_end_matches('.');
++                    if self.n_query > 0 && self.query[self.n_query - 1] != b' ' && self.n_query < QUERY && !t.is_empty() {
++                        self.query[self.n_query] = b' ';
++                        self.n_query += 1;
++                    }
++                    let mut k = t.len().min(QUERY - self.n_query);
++                    while !t.is_char_boundary(k) {
++                        k -= 1;
++                    }
++                    self.query[self.n_query..self.n_query + k].copy_from_slice(&t.as_bytes()[..k]);
++                    self.n_query += k;
++                }
++                self.screen = Screen::Keys;
++                true
++            }
++        }
++    }
++
++    /// Back: the rotary keyboard to the keys, the keys or the list to the start (true: then the places are asked
++    /// for again, `R`); false on the start.
++    pub fn back(&mut self) -> bool {
++        match self.screen {
++            Screen::Start => return false,
++            Screen::Dial => {
++                self.to_keys();
++                return true;
++            }
++            _ => {}
++        }
++        self.dial.cancel();
++        self.lit = None;
++        self.screen = Screen::Start;
++        self.top = 0;
++        true
++    }
++}
++
++
++/// One keyboard row: up to 10 keys `(key, width)`, centred (Spotify's layout).
++fn row(r: usize, sym: bool) -> ([(K, i32); 10], usize) {
++    let mut keys = [(K::Space, 0); 10];
++    let chars = |s: &[u8], keys: &mut [(K, i32); 10]| {
++        for (i, &c) in s.iter().enumerate() {
++            keys[i] = (K::Ch(c), 44);
++        }
++        s.len()
++    };
++    let n = match (r, sym) {
++        (0, false) => chars(b"qwertyuiop", &mut keys),
++        (1, false) => chars(b"asdfghjkl", &mut keys),
++        (0, true) => chars(b"1234567890", &mut keys),
++        (1, true) => chars(b"&-'.,!?()", &mut keys),
++        (2, _) => {
++            let n = chars(if sym { b"#+/:\"@*" } else { b"zxcvbnm" }, &mut keys);
++            keys[n] = (K::Del, 58);
++            n + 1
++        }
++        _ => {
++            keys[0] = (K::Sym, 62);
++            keys[1] = (K::Dial, 62);
++            keys[2] = (K::Space, 108);
++            keys[3] = (K::Go, 66);
++            4
++        }
++    };
++    (keys, n)
++}
++
++fn each_key(sym: bool, mut f: impl FnMut(K, i32, i32, i32)) {
++    for (r, &y) in ROW_Y.iter().enumerate() {
++        let (keys, n) = row(r, sym);
++        let total: i32 = keys[..n].iter().map(|k| k.1).sum();
++        let mut x = C - total / 2;
++        for &(k, w) in &keys[..n] {
++            f(k, x, y, w);
++            x += w;
++        }
++    }
++}
++
++fn draw_key(s: &mut &'static Api, sym: bool, key: K, pressed: bool) {
++    each_key(sym, |k, x, y, w| {
++        if k != key {
++            return;
++        }
++        let fill = match (pressed, k) {
++            (true, _) => WHITE,
++            (_, K::Go) => RED,
++            (_, K::Ch(_)) => KEYC,
++            _ => CARD,
++        };
++        Surface::rect(s, x, y, w, KH, 0);
++        rrect(s, x + 3, y + 3, w - 6, KH - 6, 14, fill, BLACK);
++        let mut b = [0u8; 4];
++        let label: &str = match k {
++            K::Ch(c) => (c as char).encode_utf8(&mut b),
++            K::Del => "<",
++            K::Sym if sym => "abc",
++            K::Sym => "123",
++            K::Space => "space",
++            K::Go => "Go",
++            K::Dial => "dial",
++        };
++        let ink = if pressed { 0 } else if k == K::Space { GREY } else { W };
++        let lw = font::width(label);
++        font::draw(s, x + w / 2 - lw / 2, y + KH / 2 - 12, label, ink);
++    });
++}
++
++fn centre_fit(s: &mut &'static Api, cx: i32, y: i32, text: &str, px: i32, c: u16) {
++    let w = font::width(text).min(px);
++    font::fitted(s, cx - w / 2, y, text, px, c);
 +}

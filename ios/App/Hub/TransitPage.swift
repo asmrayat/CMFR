@@ -27,11 +27,17 @@ struct TransitPage: View {
     private var whereCard: some View {
         VStack(alignment: .leading, spacing: 10) {
             Text("Where to?").font(.headline)
-            Text("From where you are now. On the watch: open Transit and tap \u{201c}Say where to\u{201d}.")
+            Text("From where you are now. On the watch: open Transit and tap \u{201c}Where to?\u{201d}.")
                 .font(.caption).foregroundStyle(.secondary)
             TextField("A station, a postcode, an address…", text: $query)
                 .onSubmit(search)
                 .submitLabel(.search)
+            Picker("By", selection: $t.mode) {
+                Text("Train").tag(TransitMode.train)
+                Text("Bus").tag(TransitMode.bus)
+                Text("Any").tag(TransitMode.any)
+            }
+            .pickerStyle(.segmented)
             if searching { Working(text: "Searching…") }
             ForEach(results) { p in
                 HStack(spacing: 10) {
@@ -95,43 +101,77 @@ struct TransitPage: View {
             if let w = t.working { Working(text: w) }
             Status(text: t.status)
             ForEach(Array(t.journeys.enumerated()), id: \.offset) { k, j in
-                VStack(alignment: .leading, spacing: 6) {
-                    HStack {
-                        Text("\(j.mins) min").font(.subheadline.bold())
-                        Spacer()
-                        if let s = j.start, let e = j.end {
-                            Text("\(s.formatted(date: .omitted, time: .shortened)) – \(e.formatted(date: .omitted, time: .shortened))")
-                                .font(.caption).foregroundStyle(.secondary)
-                        }
-                        if j.disrupted {
-                            Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(TDColor.bad)
-                        }
-                    }
-                    HStack(spacing: 4) {
-                        ForEach(Array(j.steps.enumerated()), id: \.offset) { _, s in
-                            if s.kind == "W" {
-                                if s.mins > 0 {
-                                    Label("\(s.mins)", systemImage: "figure.walk").font(.caption).foregroundStyle(.secondary)
-                                }
-                            } else {
-                                Text(s.label).font(.caption.bold())
-                                    .padding(.horizontal, 6).padding(.vertical, 2)
-                                    .background(Color(hex: s.colour), in: RoundedRectangle(cornerRadius: 5))
-                                    .foregroundStyle(.white)
-                            }
-                        }
-                    }
-                    if let d = t.departures[k] {
-                        let left = Int(Date.now.timeIntervalSince(d.at))
-                        let mins = d.secs.map { max(0, ($0 - left) / 60) }.map { $0 == 0 ? "due" : "\($0)" }
-                        Text("Next \(mins.joined(separator: " · ")) min · \(j.steps[d.step].title)")
-                            .font(.caption).foregroundStyle(TDColor.good).lineLimit(1)
-                    }
-                }
+                Button { Task { await t.detail(k) } } label: { routeRow(k, j) }
+                    .buttonStyle(.plain)
+                if t.detailOf == k { detail }
                 if k < t.journeys.count - 1 { Divider() }
             }
         }
         .glassCard()
+    }
+
+    private func routeRow(_ k: Int, _ j: TransitJourney) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack {
+                Text("\(j.mins) min").font(.subheadline.bold()).foregroundStyle(TDColor.text)
+                Spacer()
+                if let e = j.end {
+                    Text("Arrive \(e.formatted(date: .omitted, time: .shortened))").font(.caption).foregroundStyle(.secondary)
+                }
+                if j.disrupted {
+                    Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(TDColor.bad)
+                }
+            }
+            HStack(spacing: 4) {
+                ForEach(Array(j.steps.enumerated()), id: \.offset) { _, s in
+                    if !s.ride {
+                        if s.mins > 0 {
+                            Label("\(s.mins)", systemImage: "figure.walk").font(.caption).foregroundStyle(.secondary)
+                        }
+                    } else {
+                        Text(s.label).font(.caption.bold())
+                            .padding(.horizontal, 6).padding(.vertical, 2)
+                            .background(Color(hex: s.colour), in: RoundedRectangle(cornerRadius: 5))
+                            .foregroundStyle(.white)
+                    }
+                }
+            }
+            if let d = t.departures[k], !d.isEmpty {
+                let gone = Int(Date.now.timeIntervalSince(t.departuresAt))
+                let mins = d.prefix(3).map { max(0, ($0.secs - gone) / 60) }.map { $0 == 0 ? "due" : "\($0)" }
+                Text("Next \(mins.joined(separator: " · ")) min from \(j.firstRide.map { j.steps[$0].from } ?? "")")
+                    .font(.caption).foregroundStyle(TDColor.good).lineLimit(1)
+            } else if let f = j.firstRide, let at = j.steps[f].start {
+                Text("\(at.formatted(date: .omitted, time: .shortened)) from \(j.steps[f].from)")
+                    .font(.caption).foregroundStyle(.secondary).lineLimit(1)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .contentShape(Rectangle())
+    }
+
+    /// The route in full, as the watch shows it.
+    private var detail: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            ForEach(Array(t.detailLines.enumerated()), id: \.offset) { _, l in
+                HStack(spacing: 8) {
+                    Circle().fill(l.style == "W" || l.style == "T" ? Color.clear : Color(hex: l.colour))
+                        .frame(width: l.style == "S" ? 6 : 10, height: l.style == "S" ? 6 : 10)
+                        .frame(width: 14)
+                    Text(l.text)
+                        .font(["H", "B", "G", "A", "W"].contains(l.style) ? Font.subheadline.bold() : Font.caption)
+                        .foregroundStyle(["S", "X", "T"].contains(l.style) ? Color.secondary : TDColor.text)
+                    Spacer()
+                    if l.style == "N" {
+                        Text(Int(l.right).map { $0 < 60 ? "due" : "\($0 / 60) min" } ?? "")
+                            .font(.caption.bold()).foregroundStyle(TDColor.good)
+                    } else {
+                        Text(l.right).font(.caption).foregroundStyle(.secondary)
+                    }
+                }
+            }
+        }
+        .padding(.leading, 6)
     }
 
     // --- saved and recent places

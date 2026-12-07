@@ -230,7 +230,7 @@ struct HomeView: View {
             Divider()
             link("Navigation", "arrow.triangle.turn.up.right.diamond", "Plan a route here or paste a Google Maps link") { NavPage() }
             Divider()
-            link("Transit", "tram.fill", "Like Citymapper: say or type where to, see the next trains and buses") { TransitPage() }
+            link("Transit", "tram.fill", "Like Citymapper: where to, train or bus, the next trains, platform and stops") { TransitPage() }
             Divider()
             link("Offline Maps", "map.circle", "Save an area to the watch: it works without the phone") { MapsPage() }
         }

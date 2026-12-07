@@ -119,43 +119,58 @@ import HubKit
        "departurePoint":{"commonName":"186 BAKER STREET, LONDON"},"arrivalPoint":{"commonName":"Baker Street Station"},"departureTime":"2026-12-08T09:00:00","routeOptions":[{"name":"","directions":[""]}],"path":{"stopPoints":[]}},
       {"duration":18,"isDisrupted":true,"mode":{"id":"bus"},"instruction":{"summary":"139 bus to Waterloo Station / Waterloo Road","detailed":"139 bus towards Waterloo Station"},
        "departurePoint":{"commonName":"Baker Street Underground Station","naptanId":"940GZZLUBST","individualStopId":"490000011B","platformName":"B","stopLetter":"B"},
-       "arrivalPoint":{"commonName":"Waterloo Station / Waterloo Road"},"departureTime":"2026-12-08T09:02:00",
-       "routeOptions":[{"name":"139","directions":["Waterloo Station"],"lineIdentifier":{"id":"139"}}],"path":{"stopPoints":[{"id":"a"},{"id":"b"},{"id":"c"}]}},
+       "arrivalPoint":{"commonName":"Waterloo Station / Waterloo Road"},"departureTime":"2026-12-08T09:02:00","arrivalTime":"2026-12-08T09:20:00",
+       "routeOptions":[{"name":"139","directions":["Waterloo Station"],"direction":"Outbound","lineIdentifier":{"id":"139"}}],"path":{"stopPoints":[{"name":"Oxford Street"},{"name":"Trafalgar Square"},{"name":"Waterloo Station / Waterloo Road"}]}},
       {"duration":8,"distance":540,"mode":{"id":"walking"},"instruction":{"summary":"Walk to 1D BELVEDERE ROAD, LONDON"},
        "departurePoint":{"commonName":"Waterloo Station / Waterloo Road"},"arrivalPoint":{"commonName":"1D BELVEDERE ROAD, LONDON"},"departureTime":"2026-12-08T09:20:00"}]},
      {"startDateTime":"2026-12-08T09:03:00","arrivalDateTime":"2026-12-08T09:31:00","duration":28,"legs":[
       {"duration":11,"mode":{"id":"tube"},"instruction":{"summary":"Bakerloo line to Waterloo","detailed":"Bakerloo line towards Elephant & Castle"},
        "departurePoint":{"commonName":"Baker Street Underground Station","naptanId":"940GZZLUBST","platformName":""},"arrivalPoint":{"commonName":"Waterloo Underground Station"},
-       "departureTime":"2026-12-08T09:09:00","routeOptions":[{"name":"Bakerloo","directions":["Elephant & Castle Underground Station"],"lineIdentifier":{"id":"bakerloo"}}],"path":{"stopPoints":[{},{},{},{},{},{}]}}]}]}
+       "departureTime":"2026-12-08T09:09:00","arrivalTime":"2026-12-08T09:20:00",
+       "routeOptions":[{"name":"Bakerloo","directions":["Elephant & Castle Underground Station"],"direction":"Inbound","lineIdentifier":{"id":"bakerloo"}}],
+       "path":{"stopPoints":[{"name":"Regent's Park Underground Station"},{"name":"Oxford Circus Underground Station"},{"name":"Piccadilly Circus Underground Station"},{"name":"Charing Cross Underground Station"},{"name":"Embankment Underground Station"},{"name":"Waterloo Underground Station"}]}}]}]}
     """#
     let js = Tfl.journeys(Data(json.utf8), to: "Home")
     #expect(js.count == 2)
     let j = js[0]
-    #expect(j.mins == 28 && j.disrupted && j.steps.count == 3)
+    #expect(j.mins == 28 && j.disrupted && j.steps.count == 3 && j.firstRide == 1)
     #expect(j.steps[0].title == "Walk to stop B" && j.steps[0].detail == "Baker Street Station \u{b7} 160 m")
-    #expect(j.steps[1].kind == "B" && j.steps[1].label == "139" && j.steps[1].colour == "DC241F")
-    #expect(j.steps[1].title == "139 bus towards Waterloo Station (stop B)")
-    #expect(j.steps[1].detail == "Get off at Waterloo Station / Waterloo Road \u{b7} 2 stops")
-    #expect(j.steps[1].stopId == "490000011B" && j.steps[1].ownStop)
-    #expect(j.steps[2].title == "Walk to Home" && j.steps[2].detail == "540 m")
+    #expect(j.steps[1].kind == "B" && j.steps[1].label == "139" && j.steps[1].colour == "DC241F" && j.steps[1].letter == "B")
+    #expect(j.steps[1].stopId == "490000011B" && j.steps[1].ownStop && j.steps[1].stops.count == 3)
+    #expect(j.steps[2].title == "Walk to Home" && j.steps[2].to == "Home")
     let t = js[1].steps[0]
-    #expect(t.title == "Bakerloo line towards Elephant & Castle" && t.detail == "Get off at Waterloo \u{b7} 5 stops")
-    #expect(t.stopId == "940GZZLUBST" && !t.ownStop && t.colour == "B36305")
+    #expect(t.title == "Bakerloo line towards Elephant & Castle" && t.detail == "Get off at Waterloo \u{b7} 6 stops")
+    #expect(t.stopId == "940GZZLUBST" && !t.ownStop && t.colour == "B36305" && t.direction == "Inbound")
+    #expect(t.from == "Baker Street" && t.to == "Waterloo" && t.stops.first == "Regent's Park")
 
     let london = TimeZone(identifier: "Europe/London")!
-    let msgs = TransitProto.journeys(js, to: "Home", tz: london)
+    let msgs = TransitProto.journeys(js, to: "Home", mode: .bus, tz: london)
     #expect(msgs.allSatisfy { $0.count <= Rle.msgMax })
-    #expect(String(decoding: msgs[0], as: UTF8.self) == "J2\tHome")
-    #expect(String(decoding: msgs[1], as: UTF8.self) == "j0\t28\t540\t568\t3\td\tW8E8E932\tBDC241F139\tW8E8E938")
-    #expect(String(decoding: msgs[3], as: UTF8.self).hasPrefix("s0\t1\tBDC241F\t18\t542\t139 bus towards"))
-    #expect(TransitProto.parse(Data("J3".utf8)) == .plan(3) && TransitProto.parse(Data("A0".utf8)) == .live(0))
+    #expect(String(decoding: msgs[0], as: UTF8.self) == "J2\tHome\tb")
+    #expect(String(decoding: msgs[1], as: UTF8.self) == "j0\t28\t540\t568\t542\td\tBaker Street\tW8E8E932\tBDC241F139\tW8E8E938")
+
+    #expect(TransitProto.parse(Data("J3\tt".utf8)) == .plan(3, .train) && TransitProto.parse(Data("J1".utf8)) == .plan(1, .any))
+    #expect(TransitProto.parse(Data("O2".utf8)) == .detail(2))
     #expect(TransitProto.parse(Data("R".utf8)) == .places && TransitProto.parse(Data("F".utf8)) == .again)
+    #expect(TransitProto.parse(Data("QKings Cross".utf8)) == .search("Kings Cross") && TransitProto.parse(Data("Q ".utf8)) == nil)
     #expect(TransitProto.places("Where to?", [("Home", ""), ("Work\tplace", "1 Main St")]).map { String(decoding: $0, as: UTF8.self) }
         == ["P2\tWhere to?", "p0\tHome", "p1\tWork place\t1 Main St"])
-    #expect(TransitProto.parse(Data("QKings Cross".utf8)) == .search("Kings Cross") && TransitProto.parse(Data("Q ".utf8)) == nil)
 
-    // live: a station's departures only the route's way
-    let arr = #"[{"lineId":"bakerloo","destinationName":"Elephant & Castle Underground Station","timeToStation":300},{"lineId":"bakerloo","destinationName":"Harrow & Wealdstone Underground Station","timeToStation":60},{"lineId":"bakerloo","destinationName":"Elephant & Castle Underground Station","timeToStation":120},{"lineId":"jubilee","destinationName":"Stratford","timeToStation":30}]"#
-    #expect(Tfl.departures(Data(arr.utf8), for: t) == [120, 300])
-    #expect(TransitProto.live(option: 1, step: 0, secs: [120, 300]) == Data("l1\t0\t120,300".utf8))
+    // live: a station's departures the route's way (TfL's direction), with where they go and the platform
+    let arr = #"[{"lineId":"bakerloo","direction":"inbound","destinationName":"Elephant & Castle Underground Station","platformName":"Southbound - Platform 4","timeToStation":300},{"lineId":"bakerloo","direction":"outbound","destinationName":"Harrow & Wealdstone Underground Station","platformName":"Northbound - Platform 3","timeToStation":60},{"lineId":"bakerloo","direction":"inbound","destinationName":"Lambeth North Underground Station","platformName":"Southbound - Platform 4","timeToStation":120},{"lineId":"jubilee","direction":"inbound","destinationName":"Stratford","timeToStation":30}]"#
+    let deps = Tfl.departures(Data(arr.utf8), for: t)
+    #expect(deps.map(\.secs) == [120, 300] && deps[0].destination == "Lambeth North" && deps[0].platform == "Southbound - Platform 4")
+    #expect(TransitProto.live(option: 1, secs: [120, 300]) == Data("l1\t120,300".utf8))
+
+    // the route in full
+    let lines = TransitProto.lines(js[1], departures: [0: deps], tz: london)
+    #expect(lines.map(\.style).joined() == "HTNNBXSSSSSGA")
+    #expect(lines[0].text == "Bakerloo \u{b7} Southbound" && lines[0].right == "09:09" && lines[1].text == "Southbound - Platform 4")
+    #expect(lines[2].text == "Lambeth North" && lines[2].right == "120" && lines[4].text == "Baker Street")
+    #expect(lines[5].text == "6 stops \u{b7} 11 min" && lines[11].text == "Get off at Waterloo" && lines[11].right == "09:20")
+    let d = TransitProto.detail(option: 1, lines)
+    #expect(String(decoding: d[0], as: UTF8.self) == "D1\t13" && d.allSatisfy { $0.count <= Rle.msgMax })
+    #expect(String(decoding: d[1], as: UTF8.self) == "d0\tHB36305\tBakerloo \u{b7} Southbound\t09:09")
+    let bus = TransitProto.lines(js[0], departures: [:], tz: london)
+    #expect(bus.map(\.style).joined() == "WTHTBXSSGWTA" && bus[3].text == "Stop B, Baker Street" && bus.last?.text == "Arrive Home")
 }

@@ -3,8 +3,9 @@ import Foundation
 import HubKit
 
 // The watch's Transit app (cmf-watch-sdk sdk/examples/transit; hosts/transithost.py is the reference): as
-// Citymapper does it, from where the phone is to where you say (on the watch, by voice) or type (here), or to a
-// saved place: the routes from TfL's Journey Planner and the next live departures at the first stop. Powered by
+// Citymapper does it, from where the phone is to where you type or say (on the watch or here), or to a saved place,
+// by train, bus or any: the routes from TfL's Journey Planner with the next live departures, and one route in full
+// (its walks, line and platform, the next trains and where they go, every stop, where to get off). Powered by
 // TfL Open Data. Only the two positions go to TfL (and the words, to the place search); places stay on this phone.
 
 /// A place to go: saved (Home, Work…), recent, or found by a search.
@@ -35,14 +36,20 @@ struct SavedPlace: Codable, Identifiable, Hashable {
     /// The last routes planned (the page shows them too), to `to`.
     private(set) var journeys: [TransitJourney] = []
     private(set) var to: String?
-    /// Live departures by route: the step, seconds, when asked.
-    private(set) var departures: [Int: (step: Int, secs: [Int], at: Date)] = [:]
+    /// Live departures at each route's first stop (by route), and when they were asked.
+    private(set) var departures: [Int: [TransitDeparture]] = [:]
+    private(set) var departuresAt = Date.distantPast
+    /// Train, bus or any: the last asked.
+    var mode: TransitMode = .any
     var status: String?
     var working: String?
 
     /// The list the watch shows (its `J i` picks from it), and the place planned last (`F` plans it again).
     private var shown: [SavedPlace] = []
     private var target: SavedPlace?
+    /// the route shown in full (on the watch, and on the page), its lines
+    private(set) var detailOf: Int?
+    private(set) var detailLines: [TransitLine] = []
     private var planning = false
 
     init() {
@@ -104,16 +111,17 @@ struct SavedPlace: Codable, Identifiable, Hashable {
             Task { await sendWhereTo() }
         case .search(let q):
             Task { _ = await search(q) }
-        case .plan(let i):
+        case .plan(let i, let mode):
             guard shown.indices.contains(i) else {
                 Task { await say("That list is old: pick again") }
                 return
             }
+            self.mode = mode
             Task { await plan(shown[i]) }
         case .again:
             if let target { Task { await plan(target) } }
-        case .live(let i):
-            Task { await live(i) }
+        case .detail(let i):
+            Task { await detail(i) }
         case nil:
             break
         }
@@ -148,10 +156,21 @@ struct SavedPlace: Codable, Identifiable, Hashable {
 
     /// Routes from here to `p`: on the page, and to the watch (it asked, or it is open: then it shows them).
     func plan(_ p: SavedPlace) async {
-        guard !planning else { return }
-        planning = true
-        defer { planning = false; working = nil }
         target = p
+        // a newer ask while one is planned: it goes next (another place, or train instead of bus)
+        guard !planning else { rerun = true; return }
+        planning = true
+        repeat {
+            rerun = false
+            if let t = target { await planOnce(t) }
+        } while rerun
+        planning = false
+        working = nil
+    }
+
+    private var rerun = false
+
+    private func planOnce(_ p: SavedPlace) async {
         working = "Finding routes to \(p.name)…"
         // an answer at once: the watch asks again every few seconds till one comes
         await say("Finding routes\u{2026}")
@@ -160,7 +179,7 @@ struct SavedPlace: Codable, Identifiable, Hashable {
             return
         }
         let url = Tfl.journeyURL(from: (here.coordinate.latitude, here.coordinate.longitude), to: (p.lat, p.lon),
-                                 key: appKey)
+                                 mode: mode, key: appKey)
         guard let (data, code) = await get(url) else {
             await say("No internet: couldn't reach TfL")
             return
@@ -168,34 +187,50 @@ struct SavedPlace: Codable, Identifiable, Hashable {
         let js = code == 200 ? Tfl.journeys(data, to: p.name) : []
         guard !js.isEmpty else {
             let why = code == 429 ? "TfL is busy: try again in a minute"
-                : Tfl.problem(data).map { "TfL: \($0)" } ?? "No routes (TfL plans in and around London)"
+                : Tfl.problem(data).map { "TfL: \($0)" } ?? (mode == .any ? "No routes (TfL plans in and around London)"
+                    : "No \(mode == .bus ? "bus" : "train") routes: try Any")
             await say(why)
             return
         }
         journeys = js
         departures = [:]
+        detailOf = nil
+        detailLines = []
         to = p.name
         status = nil
         remember(p)
-        await send(TransitProto.journeys(js, to: p.name))
+        await send(TransitProto.journeys(js, to: p.name, mode: mode))
         // the next departures at each route's first stop: the watch lists them under each route
-        for k in js.indices { await live(k) }
+        for k in js.indices {
+            guard let s = js[k].firstRide else { continue }
+            let d = await liveDepartures(js[k].steps[s])
+            departures[k] = d
+            if !d.isEmpty { await send([TransitProto.live(option: k, secs: d.map(\.secs))]) }
+        }
+        departuresAt = .now
     }
 
-    /// The next departures of route k's first ride from its stop.
-    func live(_ k: Int) async {
-        guard journeys.indices.contains(k),
-              let s = journeys[k].steps.firstIndex(where: { $0.kind != "W" && $0.stopId != nil && $0.lineId != nil }),
-              let url = Tfl.arrivalsURL(stop: journeys[k].steps[s].stopId!, key: appKey) else {
-            // nothing to look up (a walk only): still an answer, so the watch stops asking
-            await send([TransitProto.status("")])
+    /// Live departures of a ride's line from its stop, the right way ([] when TfL has none).
+    private func liveDepartures(_ s: TransitStep) async -> [TransitDeparture] {
+        guard let stop = s.stopId, s.lineId != nil, let url = Tfl.arrivalsURL(stop: stop, key: appKey),
+              let (data, code) = await get(url), code == 200 else { return [] }
+        return Tfl.departures(data, for: s)
+    }
+
+    /// Route k in full, its departures fresh: to the watch, and on the page.
+    func detail(_ k: Int) async {
+        guard journeys.indices.contains(k) else {
+            await say("Those routes are old: update them")
             return
         }
-        var secs: [Int] = []
-        if let (data, code) = await get(url), code == 200 { secs = Tfl.departures(data, for: journeys[k].steps[s]) }
-        departures[k] = secs.isEmpty ? nil : (s, secs, .now)
-        // an empty list clears old times on the watch (and answers it)
-        await send([TransitProto.live(option: k, step: s, secs: secs)])
+        let j = journeys[k]
+        var deps: [Int: [TransitDeparture]] = [:]
+        for (i, s) in j.steps.enumerated() where s.ride {
+            deps[i] = await liveDepartures(s)
+        }
+        detailOf = k
+        detailLines = TransitProto.lines(j, departures: deps)
+        await send(TransitProto.detail(option: k, detailLines))
     }
 
     private func get(_ url: URL) async -> (Data, Int)? {
