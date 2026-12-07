@@ -1,0 +1,1172 @@
+diff --git a/hosts/transithost.py b/hosts/transithost.py
+new file mode 100644
+index 0000000..578b589
+--- /dev/null
++++ b/hosts/transithost.py
+@@ -0,0 +1,82 @@
++"""Stand-in for CMF Map's Transit service (examples/transit/src/model.rs has the protocol): two saved places and
++three made-up London routes timed from now, with live departures, for the simulator.
++
++  uv run python hosts/transithost.py --sim 7707
++"""
++import argparse, asyncio, datetime, pathlib, sys
++
++sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1] / "src"))
++from wp2apps.channel import SimChannel, send_when_open  # noqa: E402
++
++PLACES = ["Home", "Uni (GCU London)"]
++BUS, BAKERLOO, JUBILEE, WALK = "DC241F", "B36305", "A0A5A9", "8E8E93"
++
++
++def routes(now):
++    t = now.hour * 60 + now.minute
++    return [
++        # mins, leave in, legs [(kind, colour, label)], steps [(kind, colour, mins, at+, title, detail)], live secs
++        (24, 4, [("W", WALK, "6"), ("T", BAKERLOO, "Bakerloo"), ("W", WALK, "7")],
++         [("W", WALK, 6, 0, "Walk to Baker Street", "Bakerloo line platforms"),
++          ("T", BAKERLOO, 11, 6, "Bakerloo line", "Towards Elephant & Castle · 6 stops"),
++          ("W", WALK, 7, 17, "Walk to Home", "From Waterloo · exit 2")], (1, [150, 330, 630])),
++        (27, 1, [("W", WALK, "2"), ("B", BUS, "139"), ("W", WALK, "8")],
++         [("W", WALK, 2, 0, "Walk to stop B", "Baker Street Station"),
++          ("B", BUS, 17, 2, "139 bus to Waterloo", "Get off at Waterloo Road · 16 stops"),
++          ("W", WALK, 8, 19, "Walk to Home", "Belvedere Road")], (1, [70, 520, 1100])),
++        (29, 9, [("W", WALK, "6"), ("T", JUBILEE, "Jubilee"), ("B", BUS, "N205"), ("W", WALK, "3")],
++         [("W", WALK, 6, 0, "Walk to Baker Street", "Jubilee line platforms"),
++          ("T", JUBILEE, 9, 6, "Jubilee line", "Towards Stratford · 3 stops"),
++          ("B", BUS, 11, 15, "N205 bus to Leyton", "Get off at Downsell Road · 5 stops"),
++          ("W", WALK, 3, 26, "Walk to Home", "Downsell Road")], (1, [240, 900])),
++    ], t
++
++
++async def plan(ch, i):
++    await ch.send(("E" + "Finding routes…").encode())
++    await asyncio.sleep(0.6)
++    rs, t = routes(datetime.datetime.now())
++    await ch.send(f"J{len(rs)}\t{PLACES[i]}".encode())
++    for k, (mins, inn, legs, steps, _) in enumerate(rs):
++        start = (t + inn) % 1440
++        legs_s = "\t".join(f"{kd}{c}{lab}" for kd, c, lab in legs)
++        await ch.send(f"j{k}\t{mins}\t{start}\t{(start + mins) % 1440}\t{len(steps)}\t"
++                      f"{'d' if k == 2 else ''}\t{legs_s}".encode())
++        for n, (kd, c, m, at, title, detail) in enumerate(steps):
++            m_ = f"s{k}\t{n}\t{kd}{c}\t{m}\t{(start + at) % 1440}\t{title}\t{detail}".encode()
++            assert len(m_) <= 128, m_
++            await ch.send(m_)
++
++
++async def live(ch, k):
++    rs, _ = routes(datetime.datetime.now())
++    if k < len(rs):
++        step, secs = rs[k][4]
++        await ch.send(f"l{k}\t{step}\t{','.join(map(str, secs))}".encode())
++
++
++async def main():
++    ap = argparse.ArgumentParser()
++    ap.add_argument("--sim", type=int, required=True)
++    a = ap.parse_args()
++    async with SimChannel(a.sim) as ch:
++        await send_when_open(ch, b"?")
++        last = 0
++        while True:
++            m = (await ch.recv()).data
++            print("watch:", m, flush=True)
++            if m == b"R":
++                await ch.send(f"P{len(PLACES)}".encode())
++                for i, p in enumerate(PLACES):
++                    await ch.send(f"p{i}\t{p}".encode())
++            elif m[:1] == b"J":
++                last = int(m[1:])
++                await plan(ch, last)
++            elif m == b"F":
++                await plan(ch, last)
++            elif m[:1] == b"A":
++                await live(ch, int(m[1:]))
++
++
++if __name__ == "__main__":
++    asyncio.run(main())
+diff --git a/scripts/apps.tsv b/scripts/apps.tsv
+index 9331e86..acc6053 100644
+--- a/scripts/apps.tsv
++++ b/scripts/apps.tsv
+@@ -13,3 +13,4 @@ spotify	18	Spotify Control
+ spplayer	9	Spotify
+ ytmusic	14	YouTube Music
+ recorder	6	Recorder
++transit	1	Transit
+diff --git a/sdk/Cargo.lock b/sdk/Cargo.lock
+index 2c97727..6354b62 100644
+--- a/sdk/Cargo.lock
++++ b/sdk/Cargo.lock
+@@ -245,6 +245,14 @@ dependencies = [
+  "cmf-wp2-ui",
+ ]
+ 
++[[package]]
++name = "transit"
++version = "0.1.0"
++dependencies = [
++ "cmf-wp2-app",
++ "cmf-wp2-ui",
++]
++
+ [[package]]
+ name = "ui-gallery"
+ version = "0.1.0"
+diff --git a/sdk/Cargo.toml b/sdk/Cargo.toml
+index c340f94..bca342c 100644
+--- a/sdk/Cargo.toml
++++ b/sdk/Cargo.toml
+@@ -1,6 +1,6 @@
+ [workspace]
+ resolver = "3"
+-members = ["cmf-wp2-app", "cmf-wp2-ui", "examples/hello", "examples/vibration-lab", "examples/motor-hog", "examples/motor-hold", "examples/agent-glow", "examples/api-demo", "examples/herdr-agents", "examples/kit-gallery", "examples/ui-gallery", "examples/lv-demo", "examples/back-owner", "examples/hr-probe", "examples/wake-probe", "examples/pixview", "examples/chats", "examples/assistant", "examples/nav", "examples/maps", "examples/spotify", "examples/photos", "examples/mail", "examples/notes", "examples/speaker", "examples/miclab", "examples/ytmusic", "examples/spplayer", "examples/recorder", "examples/atlas", "examples/browser", "examples/compass", "examples/gps-probe", "examples/widget-columns", "examples/bitmap-gallery", "examples/bitmap-stream", "examples/bitmap-lv"]
++members = ["cmf-wp2-app", "cmf-wp2-ui", "examples/hello", "examples/vibration-lab", "examples/motor-hog", "examples/motor-hold", "examples/agent-glow", "examples/api-demo", "examples/herdr-agents", "examples/kit-gallery", "examples/ui-gallery", "examples/lv-demo", "examples/back-owner", "examples/hr-probe", "examples/wake-probe", "examples/pixview", "examples/chats", "examples/assistant", "examples/nav", "examples/transit", "examples/maps", "examples/spotify", "examples/photos", "examples/mail", "examples/notes", "examples/speaker", "examples/miclab", "examples/ytmusic", "examples/spplayer", "examples/recorder", "examples/atlas", "examples/browser", "examples/compass", "examples/gps-probe", "examples/widget-columns", "examples/bitmap-gallery", "examples/bitmap-stream", "examples/bitmap-lv"]
+ 
+ [workspace.package]
+ edition = "2024"
+diff --git a/sdk/examples/transit/Cargo.toml b/sdk/examples/transit/Cargo.toml
+new file mode 100644
+index 0000000..8144e5b
+--- /dev/null
++++ b/sdk/examples/transit/Cargo.toml
+@@ -0,0 +1,13 @@
++[package]
++name = "transit"
++edition.workspace = true
++license.workspace = true
++version.workspace = true
++
++[dependencies]
++cmf-wp2-app = { path = "../../cmf-wp2-app" }
++cmf-wp2-ui = { path = "../../cmf-wp2-ui" }
++
++[[bin]]
++name = "transit"
++bench = false
+diff --git a/sdk/examples/transit/icon.svg b/sdk/examples/transit/icon.svg
+new file mode 100644
+index 0000000..97616c4
+--- /dev/null
++++ b/sdk/examples/transit/icon.svg
+@@ -0,0 +1,8 @@
++<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 96 96" width="96" height="96">
++  <circle cx="48" cy="48" r="48" fill="#000"/>
++  <rect x="26" y="20" width="44" height="50" rx="12" fill="#fff"/>
++  <rect x="32" y="28" width="32" height="18" rx="4" fill="#000"/>
++  <circle cx="36" cy="58" r="4" fill="#D71921"/>
++  <circle cx="60" cy="58" r="4" fill="#D71921"/>
++  <path d="M34 70 L28 80 M62 70 L68 80" stroke="#fff" stroke-width="5" stroke-linecap="round"/>
++</svg>
+diff --git a/sdk/examples/transit/src/app.rs b/sdk/examples/transit/src/app.rs
+new file mode 100644
+index 0000000..2685f12
+--- /dev/null
++++ b/sdk/examples/transit/src/app.rs
+@@ -0,0 +1,607 @@
++//! The screens: places, routes to one, the steps of one route.
++
++use crate::model::{live_mins, mins_until, Effect, Model, NONE};
++use cmf_wp2_app::{Api, BUTTON, CROWN, MESSAGE, MSG_MAX, PAUSE, RESUME, TOUCH_DOWN};
++use cmf_wp2_ui::ask::Ask;
++use cmf_wp2_ui::color::{rgb565, Rgb, BLACK};
++use cmf_wp2_ui::draw::{disc, line, rrect};
++use cmf_wp2_ui::font;
++use cmf_wp2_ui::geom::chord;
++use cmf_wp2_ui::haptic::{self, Motor};
++use cmf_wp2_ui::{Surface, C};
++
++cmf_wp2_app::entry!(main);
++cmf_wp2_app::app_icon!();
++
++const SIZE: i32 = 466;
++const WHITE: u16 = 0xFFFF;
++const GREY: u16 = rgb565(0x8E, 0x8E, 0x93);
++const GREEN: u16 = rgb565(0x30, 0xD1, 0x58);
++const RED: u16 = rgb565(0xFF, 0x45, 0x3A);
++const AMBER: u16 = rgb565(0xFF, 0xD6, 0x0A);
++const CARD: Rgb = Rgb(0x1C, 0x1C, 0x1E);
++const WALK: Rgb = Rgb(0x8E, 0x8E, 0x93);
++/// place icons, by index
++const DOTS: [Rgb; 4] = [Rgb(0x30, 0xD1, 0x58), Rgb(0x0A, 0x84, 0xFF), Rgb(0xFF, 0x9F, 0x0A), Rgb(0xBF, 0x5A, 0xF2)];
++
++/// places: first row, pitch, card height, rows on screen
++const P_Y: i32 = 110;
++const P_PITCH: i32 = 68;
++const P_H: i32 = 58;
++const P_ROWS: usize = 4;
++/// routes
++const J_Y: i32 = 96;
++const J_PITCH: i32 = 112;
++const J_H: i32 = 104;
++const J_ROWS: usize = 3;
++/// steps
++const S_Y: i32 = 98;
++const S_PITCH: i32 = 96;
++const S_H: i32 = 88;
++const S_ROWS: usize = 3;
++/// the title band: a tap there updates
++const HEAD: i32 = 90;
++
++/// After a message, wait this long for the rest of its burst before drawing.
++const SETTLE_MS: u32 = 60;
++/// The countdowns are redrawn this often.
++const TICK_MS: u32 = 10_000;
++/// Routes are planned again this often while they are shown, live departures fetched again this often…
++const PLAN_MS: u32 = 60_000;
++const LIVE_MS: u32 = 30_000;
++/// …while someone has touched the watch in this long.
++const IDLE_MS: u32 = 10 * 60_000;
++
++static mut MODEL: Model = Model::new();
++
++fn model() -> &'static mut Model {
++    unsafe { &mut *core::ptr::addr_of_mut!(MODEL) }
++}
++
++#[derive(Clone, Copy, PartialEq)]
++enum Screen {
++    Places,
++    Routes,
++    Steps(usize),
++}
++
++/// A short text built without core::fmt.
++struct Buf {
++    b: [u8; 64],
++    n: usize,
++}
++
++impl Buf {
++    fn new() -> Self {
++        Buf { b: [0; 64], n: 0 }
++    }
++
++    fn s(&mut self, s: &str) -> &mut Self {
++        let k = s.len().min(self.b.len() - self.n);
++        self.b[self.n..self.n + k].copy_from_slice(&s.as_bytes()[..k]);
++        self.n += k;
++        self
++    }
++
++    fn num(&mut self, v: i32) -> &mut Self {
++        let mut d = [0u8; 11];
++        self.s(cmf_wp2_ui::text::int(v, &mut d))
++    }
++
++    /// local minutes of the day as HH:MM
++    fn hm(&mut self, m: u16) -> &mut Self {
++        let (h, m) = ((m / 60) % 24, m % 60);
++        let d = [b'0' + (h / 10) as u8, b'0' + (h % 10) as u8, b':', b'0' + (m / 10) as u8, b'0' + (m % 10) as u8];
++        self.s(core::str::from_utf8(&d).unwrap_or(""))
++    }
++
++    fn get(&self) -> &str {
++        core::str::from_utf8(&self.b[..self.n]).unwrap_or("")
++    }
++}
++
++struct Ui {
++    api: &'static Api,
++    screen: Screen,
++    /// first row shown
++    top: usize,
++    motor: Motor,
++    /// the last ask, sent again till the phone answers
++    ask: Ask,
++    req: [u8; 4],
++    n_req: usize,
++    /// when to draw (a burst of messages settling), when last drawn, last asked, last touched
++    due: Option<u32>,
++    drawn_at: u32,
++    asked_at: u32,
++    touched_at: u32,
++    /// the leave countdown last drawn on the steps screen (for the buzz at 1 minute)
++    last_leave: i32,
++}
++
++fn main(api: &'static Api) -> i32 {
++    cmf_wp2_ui::logo::load(app_icon_bytes());
++    api.own_back(true);
++    let _ = api.whole_frames(true);
++    let now = api.now();
++    let mut ui = Ui {
++        api,
++        screen: Screen::Places,
++        top: 0,
++        motor: Motor::new(api),
++        ask: Ask::new(now, 0),
++        req: [0; 4],
++        n_req: 0,
++        due: None,
++        drawn_at: now,
++        asked_at: now,
++        touched_at: now,
++        last_leave: i32::MAX,
++    };
++    ui.request(b"R");
++    ui.draw();
++    let mut msg = [0u8; MSG_MAX];
++    loop {
++        let now = api.now();
++        let live = !matches!(ui.screen, Screen::Places);
++        let tick = live.then(|| TICK_MS.saturating_sub(now.wrapping_sub(ui.drawn_at)));
++        let settle = ui.due.map(|t| t.wrapping_sub(now).min(SETTLE_MS));
++        let w = [ui.motor.wait(), ui.ask.wait(now), tick, settle].into_iter().flatten().min().unwrap_or(u32::MAX);
++        let e = api.event(w);
++        ui.motor.update();
++        let now = api.now();
++        if ui.ask.due(now) {
++            ui.resend();
++        }
++        ui.refresh(now);
++        if let Some(t) = ui.due {
++            if now.wrapping_sub(t) as i32 >= 0 {
++                ui.draw();
++            }
++        } else if live && now.wrapping_sub(ui.drawn_at) >= TICK_MS {
++            ui.draw();
++        }
++        let Some(e) = e else { continue };
++        match e.kind {
++            MESSAGE => {
++                while let Some(m) = api.recv(&mut msg) {
++                    let fx = model().apply(m, now);
++                    // only an answer stops the asking (not a host's hello)
++                    if fx != Effect::Nothing {
++                        ui.ask.answered();
++                    }
++                    ui.effect(fx);
++                }
++                ui.due.get_or_insert(now.wrapping_add(SETTLE_MS));
++            }
++            BUTTON => {
++                ui.motor.play(haptic::TICK);
++                match ui.screen {
++                    Screen::Steps(_) => ui.go(Screen::Routes),
++                    Screen::Routes => {
++                        ui.go(Screen::Places);
++                        ui.request(b"R");
++                    }
++                    Screen::Places => {
++                        ui.motor.off();
++                        return 0;
++                    }
++                }
++                ui.draw();
++            }
++            CROWN => {
++                ui.touched_at = now;
++                if ui.scroll(e.delta) {
++                    ui.draw();
++                }
++            }
++            TOUCH_DOWN => {
++                ui.touched_at = now;
++                ui.tap(e.x as i32, e.y as i32);
++            }
++            PAUSE => {
++                ui.motor.off();
++                loop {
++                    match api.event(u32::MAX) {
++                        Some(e) if e.kind == RESUME => break,
++                        Some(e) if e.kind == BUTTON => return 0,
++                        _ => {}
++                    }
++                }
++                let now = api.now();
++                ui.touched_at = now;
++                ui.refresh(now);
++                ui.draw();
++            }
++            _ => {}
++        }
++    }
++}
++
++impl Ui {
++    /// Ask the phone, and again every few seconds till it answers.
++    fn request(&mut self, r: &[u8]) {
++        let n = r.len().min(self.req.len());
++        self.req[..n].copy_from_slice(&r[..n]);
++        self.n_req = n;
++        let now = self.api.now();
++        self.asked_at = now;
++        self.ask = Ask::new(now, 8);
++        let _ = self.api.send(&self.req[..n]);
++    }
++
++    fn resend(&mut self) {
++        let _ = self.api.send(&self.req[..self.n_req]);
++    }
++
++    /// Routes planned again, live departures fetched again, while they are shown and the watch is in use.
++    fn refresh(&mut self, now: u32) {
++        if now.wrapping_sub(self.touched_at) > IDLE_MS {
++            return;
++        }
++        let gone = now.wrapping_sub(self.asked_at);
++        match self.screen {
++            Screen::Routes if gone >= PLAN_MS => self.request(b"F"),
++            Screen::Steps(i) if gone >= LIVE_MS => self.request(&[b'A', b'0' + i as u8]),
++            _ => {}
++        }
++    }
++
++    fn go(&mut self, s: Screen) {
++        self.screen = s;
++        self.top = 0;
++        self.last_leave = i32::MAX;
++    }
++
++    fn effect(&mut self, fx: Effect) {
++        if fx == Effect::Journeys {
++            // new routes: an open route may be another one now
++            if matches!(self.screen, Screen::Steps(_)) {
++                self.go(Screen::Routes);
++            } else if self.screen == Screen::Routes {
++                self.top = 0;
++            }
++        }
++    }
++
++    fn rows(&self) -> (usize, usize) {
++        let m = model();
++        match self.screen {
++            Screen::Places => (m.n_places, P_ROWS),
++            Screen::Routes => (m.n_opts, J_ROWS),
++            Screen::Steps(i) => (m.opts[i].n_steps as usize, S_ROWS),
++        }
++    }
++
++    fn scroll(&mut self, d: i16) -> bool {
++        let (n, shown) = self.rows();
++        let max = n.saturating_sub(shown);
++        let t = (self.top as i32 + d.signum() as i32).clamp(0, max as i32) as usize;
++        let moved = t != self.top;
++        self.top = t;
++        if moved {
++            self.motor.play(haptic::TICK);
++        }
++        moved
++    }
++
++    fn tap(&mut self, _x: i32, y: i32) {
++        let m = model();
++        let row = |y0: i32, pitch: i32, h: i32| -> Option<usize> {
++            let d = y - y0;
++            (d >= 0 && d % pitch <= h).then(|| (d / pitch) as usize)
++        };
++        match self.screen {
++            Screen::Places => {
++                let Some(r) = row(P_Y, P_PITCH, P_H) else { return };
++                let i = self.top + r;
++                if r >= P_ROWS || i >= m.n_places {
++                    return;
++                }
++                self.motor.play(haptic::TICK);
++                m.n_opts = 0;
++                m.to.set(m.places[i].get().as_bytes());
++                m.status.set("Finding routes\u{2026}".as_bytes());
++                self.go(Screen::Routes);
++                self.request(&[b'J', b'0' + i as u8]);
++                self.draw();
++            }
++            Screen::Routes => {
++                if y < HEAD {
++                    self.motor.play(haptic::TICK);
++                    m.status.set("Updating\u{2026}".as_bytes());
++                    self.request(b"F");
++                    self.draw();
++                    return;
++                }
++                let Some(r) = row(J_Y, J_PITCH, J_H) else { return };
++                let i = self.top + r;
++                if r >= J_ROWS || i >= m.n_opts || !m.opts[i].ready {
++                    return;
++                }
++                self.motor.play(haptic::TICK);
++                self.go(Screen::Steps(i));
++                self.request(&[b'A', b'0' + i as u8]);
++                self.draw();
++            }
++            Screen::Steps(i) => {
++                if y < HEAD {
++                    self.motor.play(haptic::TICK);
++                    self.request(&[b'A', b'0' + i as u8]);
++                }
++            }
++        }
++    }
++
++    /// Local time as (minutes of the day, seconds).
++    fn clock(&self) -> Option<(u16, u8)> {
++        self.api.time().map(|t| (t.hour as u16 * 60 + t.minute as u16, t.second))
++    }
++
++    fn draw(&mut self) {
++        let mut s = self.api;
++        Surface::rect(&mut s, 0, 0, SIZE, SIZE, 0);
++        match self.screen {
++            Screen::Places => self.draw_places(&mut s),
++            Screen::Routes => self.draw_routes(&mut s),
++            Screen::Steps(i) => self.draw_steps(&mut s, i),
++        }
++        self.api.show();
++        self.due = None;
++        self.drawn_at = self.api.now();
++    }
++
++    fn draw_places(&self, s: &mut impl Surface) {
++        let m = model();
++        font::centre(s, C, 42, "Transit", WHITE);
++        font::centre(s, C, 68, "Where to?", GREY);
++        if !m.have_places || m.n_places == 0 {
++            let t = if !m.status.is_empty() {
++                m.status.get()
++            } else if m.have_places {
++                "Add Home, Work\u{2026} in CMF Map on your phone"
++            } else {
++                "Asking your phone\u{2026}"
++            };
++            wrapped(s, 190, t, GREY);
++        }
++        for r in 0..P_ROWS {
++            let i = self.top + r;
++            if i >= m.n_places {
++                break;
++            }
++            let y = P_Y + r as i32 * P_PITCH;
++            let (x0, x1) = chord(y, y + P_H, 18);
++            rrect(s, x0, y, x1 - x0, P_H, P_H / 2, CARD, BLACK);
++            let name = m.places[i].get();
++            let dot = DOTS[i % DOTS.len()];
++            disc(s, x0 + 30, y + P_H / 2, 15, dot, CARD);
++            let first = name.char_indices().nth(1).map_or(name, |(k, _)| &name[..k]);
++            font::centre(s, x0 + 30, y + P_H / 2 - 10, first, 0);
++            font::fitted(s, x0 + 56, y + P_H / 2 - 11, name, x1 - x0 - 76, WHITE);
++        }
++        if self.top + P_ROWS < m.n_places {
++            font::centre(s, C, 372, "\u{2026}", GREY);
++        }
++        font::centre(s, C, 398, "Powered by TfL", GREY);
++    }
++
++    fn draw_routes(&self, s: &mut impl Surface) {
++        let m = model();
++        let mut t = Buf::new();
++        t.s("To ").s(m.to.get());
++        header(s, 40, t.get(), WHITE);
++        if m.n_opts == 0 {
++            let st = if m.status.is_empty() { "No routes" } else { m.status.get() };
++            wrapped(s, 190, st, GREY);
++            return;
++        }
++        if !m.status.is_empty() {
++            header(s, 64, m.status.get(), AMBER);
++        } else {
++            header(s, 64, "Tap here to update", GREY);
++        }
++        let clock = self.clock();
++        for r in 0..J_ROWS {
++            let i = self.top + r;
++            if i >= m.n_opts {
++                break;
++            }
++            let o = &m.opts[i];
++            let y = J_Y + r as i32 * J_PITCH;
++            let (x0, x1) = chord(y, y + J_H, 14);
++            rrect(s, x0, y, x1 - x0, J_H, 24, CARD, BLACK);
++            if !o.ready {
++                font::draw(s, x0 + 24, y + 40, "\u{2026}", GREY);
++                continue;
++            }
++            let mut b = Buf::new();
++            b.num(o.mins as i32).s(" min");
++            font::draw(s, x0 + 24, y + 10, b.get(), WHITE);
++            // when to leave, right
++            if let (Some((now, sec)), true) = (clock, o.start != NONE) {
++                let lv = mins_until(o.start, now, sec);
++                let mut b = Buf::new();
++                let c = leave(&mut b, lv, false);
++                let w = font::width(b.get());
++                font::draw(s, x1 - 22 - w, y + 10, b.get(), c);
++            }
++            badges(s, x0 + 22, y + 40, x1 - 18, o);
++            let mut b = Buf::new();
++            if o.start != NONE && o.end != NONE {
++                b.hm(o.start).s(" - ").hm(o.end);
++            }
++            font::draw(s, x0 + 24, y + 74, b.get(), GREY);
++            if o.disrupted {
++                // a red mark: a line on it is disrupted
++                disc(s, x1 - 34, y + 84, 11, Rgb(0xFF, 0x45, 0x3A), CARD);
++                font::centre(s, x1 - 34, y + 73, "!", 0);
++            }
++        }
++    }
++
++    fn draw_steps(&mut self, s: &mut impl Surface, i: usize) {
++        let m = model();
++        let o = &m.opts[i];
++        let clock = self.clock();
++        let mut b = Buf::new();
++        let mut c = WHITE;
++        match clock {
++            Some((now, sec)) if o.start != NONE => {
++                let lv = mins_until(o.start, now, sec);
++                c = leave(&mut b, lv, true);
++                // a buzz when it is time to go
++                if self.last_leave != i32::MAX && self.last_leave > 1 && lv <= 1 {
++                    self.motor.play(haptic::DOUBLE);
++                }
++                self.last_leave = lv;
++            }
++            _ => {
++                b.num(o.mins as i32).s(" min");
++            }
++        }
++        header(s, 40, b.get(), c);
++        let mut b = Buf::new();
++        b.num(o.mins as i32).s(" min");
++        if o.end != NONE {
++            b.s(" \u{b7} arrive ").hm(o.end);
++        }
++        header(s, 64, b.get(), GREY);
++        if o.n_steps == 0 {
++            wrapped(s, 190, "Loading steps\u{2026}", GREY);
++            return;
++        }
++        let now = self.api.now();
++        for r in 0..S_ROWS + 1 {
++            let k = self.top + r;
++            if k >= o.n_steps as usize {
++                break;
++            }
++            let st = &o.steps[k];
++            let y = S_Y + r as i32 * S_PITCH;
++            if y > 400 {
++                break;
++            }
++            let (x0, x1) = chord(y, (y + S_H).min(440), 16);
++            // the line's colour down the left; dashes for a walk
++            // the rows line up (the round edge permitting)
++            let bx = (x0 + 8).max(64);
++            if st.kind == b'W' {
++                let mut d = y + 4;
++                while d < (y + S_H - 4).min(436) {
++                    s.rect(bx, d, 6, 6, WALK.rgb565());
++                    d += 12;
++                }
++            } else {
++                s.rect(bx, y + 2, 6, (S_H - 4).min(440 - y), st.colour.rgb565());
++            }
++            let tx = bx + 20;
++            let w = x1 - tx - 6;
++            font::fitted(s, tx, y + 2, st.title.get(), w, WHITE);
++            font::fitted(s, tx, y + 28, st.detail.get(), w, GREY);
++            let mut b = Buf::new();
++            let mut c = GREY;
++            if st.n_live > 0 {
++                b.s("Next ");
++                let mut any = false;
++                for v in &st.live[..st.n_live as usize] {
++                    let mins = live_mins(*v, st.live_at, now);
++                    if mins < 0 {
++                        continue;
++                    }
++                    if any {
++                        b.s(" \u{b7} ");
++                    }
++                    if mins == 0 {
++                        b.s("due");
++                    } else {
++                        b.num(mins);
++                    }
++                    any = true;
++                }
++                if any {
++                    b.s(" min");
++                    c = GREEN;
++                } else {
++                    b.n = 0;
++                }
++            }
++            if b.n == 0 {
++                if st.at != NONE {
++                    b.hm(st.at).s(" \u{b7} ");
++                }
++                b.num(st.mins as i32).s(" min");
++            }
++            if y + 54 <= 410 {
++                font::fitted(s, tx, y + 54, b.get(), w, c);
++            }
++        }
++    }
++}
++
++/// "Leave in 4 min" (or "in 4 min" short) and its colour.
++fn leave(b: &mut Buf, lv: i32, long: bool) -> u16 {
++    if lv > 0 {
++        b.s(if long { "Leave in " } else { "in " }).num(lv).s(" min");
++        if lv <= 2 { AMBER } else { WHITE }
++    } else if lv == 0 {
++        b.s(if long { "Leave now" } else { "now" });
++        GREEN
++    } else {
++        b.s(if long { "Left " } else { "" }).num(-lv).s(" min ago");
++        RED
++    }
++}
++
++/// A line centred at `y`, cut to the circle.
++fn header(s: &mut impl Surface, y: i32, t: &str, c: u16) {
++    let (x0, x1) = chord(y, y + 20, 26);
++    let w = font::width(t).min(x1 - x0);
++    font::fitted(s, C - w / 2, y, t, x1 - x0, c);
++}
++
++/// A few centred lines from `y`.
++fn wrapped(s: &mut impl Surface, y: i32, t: &str, c: u16) {
++    let mut lines = [""; 4];
++    let n = font::wrap(t, 300, &mut lines);
++    for (k, l) in lines[..n].iter().enumerate() {
++        header(s, y + k as i32 * 28, l, c);
++    }
++}
++
++/// The legs as Citymapper shows them: a walker and minutes, coloured pills for lines.
++fn badges(s: &mut impl Surface, x: i32, y: i32, end: i32, o: &crate::model::Opt) {
++    let mut x = x;
++    for (k, l) in o.legs[..o.n_legs as usize].iter().enumerate() {
++        if k > 0 {
++            disc(s, x + 4, y + 14, 2, WALK, CARD);
++            x += 12;
++        }
++        let label = l.label.get();
++        let w = if l.kind == b'W' { 16 + font::width(label) } else { font::width(label) + 18 };
++        if x + w > end {
++            font::draw(s, x, y + 3, "\u{2026}", GREY);
++            return;
++        }
++        if l.kind == b'W' {
++            walker(s, x, y + 4);
++            font::draw(s, x + 15, y + 3, label, GREY);
++        } else {
++            rrect(s, x, y, w, 28, 8, l.colour, CARD);
++            let Rgb(r, g, b) = l.colour;
++            let lum = (r as u32 * 299 + g as u32 * 587 + b as u32 * 114) / 1000;
++            font::draw(s, x + 9, y + 3, label, if lum > 160 { 0 } else { WHITE });
++        }
++        x += w + 4;
++    }
++}
++
++/// A small walking figure in a 12×20 box.
++fn walker(s: &mut impl Surface, x: i32, y: i32) {
++    disc(s, x + 7, y + 3, 3, WALK, CARD);
++    line(s, x + 6, y + 7, x + 5, y + 13, 2, WALK, CARD);
++    line(s, x + 5, y + 13, x + 2, y + 20, 2, WALK, CARD);
++    line(s, x + 5, y + 13, x + 9, y + 20, 2, WALK, CARD);
++    line(s, x + 6, y + 9, x + 2, y + 12, 2, WALK, CARD);
++    line(s, x + 6, y + 9, x + 10, y + 11, 2, WALK, CARD);
++}
+diff --git a/sdk/examples/transit/src/main.rs b/sdk/examples/transit/src/main.rs
+new file mode 100644
+index 0000000..fa2505c
+--- /dev/null
++++ b/sdk/examples/transit/src/main.rs
+@@ -0,0 +1,16 @@
++#![cfg_attr(any(target_os = "none", wp2_sim), no_main, cfg_attr(target_os = "none", no_std))]
++
++//! Transit: London journeys to your saved places, on the watch. Pick a place (Home, Work…), see the routes from
++//! where you are now (CMF Map plans them with TfL's Journey Planner), tap one for its steps: walk, which bus or line,
++//! where to get off, when to leave, and the next live departures at the stop. `model.rs` has the protocol.
++//!
++//! Button: back (steps → routes → places → exit). Crown: scroll. Tap the title to update.
++
++#[cfg_attr(not(any(target_os = "none", wp2_sim)), allow(dead_code))]
++mod model;
++
++#[cfg(not(any(target_os = "none", wp2_sim)))]
++fn main() {}
++
++#[cfg(any(target_os = "none", wp2_sim))]
++mod app;
+diff --git a/sdk/examples/transit/src/model.rs b/sdk/examples/transit/src/model.rs
+new file mode 100644
+index 0000000..0a2881a
+--- /dev/null
++++ b/sdk/examples/transit/src/model.rs
+@@ -0,0 +1,370 @@
++//! Transit's state and its messages (no drawing here, so host tests can run it).
++//!
++//! Phone → watch (CMF Map TransitService, HubKit TransitProto). Text fields are split by a tab; a number is ASCII.
++//! - `P<n>`: n saved places follow (and the journey screens are cleared); `p<i>\t<name>`: place i.
++//! - `E<text>`: what the phone is doing, or why it couldn't (shown on the screen that waits for it).
++//! - `J<n>\t<to>`: n journey options to `to` follow (the old ones go).
++//! - `j<i>\t<mins>\t<start>\t<end>\t<steps>\t<flags>\t<leg>...`: option i. start/end: local minutes of the day
++//!   (0..1440) to leave and to arrive; flags: `d` when a line on it is disrupted; each leg is `<kind><RRGGBB><label>`.
++//! - `s<i>\t<k>\t<kind><RRGGBB>\t<mins>\t<at>\t<title>\t<detail>`: step k of option i; at: local minutes of the day
++//!   it starts (or empty).
++//! - `l<i>\t<k>\t<secs>,<secs>,...`: live departures at step k's stop, seconds from now.
++//!
++//! Kinds: W walk, B bus, T Tube, E Elizabeth line, O Overground, D DLR, R National Rail, M tram, X other.
++//!
++//! Watch → phone: `R` (the places), `J<i>` (journeys from here to place i), `F` (plan the last one again),
++//! `A<i>` (live departures for option i again).
++
++use cmf_wp2_ui::color::Rgb;
++use cmf_wp2_ui::text::fit;
++
++pub const PLACES: usize = 8;
++pub const OPTS: usize = 5;
++pub const STEPS: usize = 10;
++pub const LEGS: usize = 6;
++pub const LIVE: usize = 3;
++/// No time given.
++pub const NONE: u16 = 0xFFFF;
++
++#[derive(Clone, Copy)]
++pub struct Str<const N: usize> {
++    b: [u8; N],
++    n: u8,
++}
++
++impl<const N: usize> Str<N> {
++    pub const fn new() -> Self {
++        Str { b: [0; N], n: 0 }
++    }
++
++    pub fn set(&mut self, s: &[u8]) {
++        let t = fit(s, N);
++        self.b[..t.len()].copy_from_slice(t.as_bytes());
++        self.n = t.len() as u8;
++    }
++
++    pub fn get(&self) -> &str {
++        core::str::from_utf8(&self.b[..self.n as usize]).unwrap_or("")
++    }
++
++    pub fn is_empty(&self) -> bool {
++        self.n == 0
++    }
++}
++
++#[derive(Clone, Copy)]
++pub struct Leg {
++    pub kind: u8,
++    pub colour: Rgb,
++    pub label: Str<12>,
++}
++
++impl Leg {
++    const fn new() -> Self {
++        Leg { kind: b'X', colour: Rgb(0x80, 0x80, 0x80), label: Str::new() }
++    }
++}
++
++#[derive(Clone, Copy)]
++pub struct Step {
++    pub kind: u8,
++    pub colour: Rgb,
++    pub mins: u16,
++    pub at: u16,
++    pub title: Str<48>,
++    pub detail: Str<56>,
++    /// live departures: seconds from `live_at` (watch ms)
++    pub live: [u16; LIVE],
++    pub n_live: u8,
++    pub live_at: u32,
++}
++
++impl Step {
++    const fn new() -> Self {
++        Step {
++            kind: b'X',
++            colour: Rgb(0x80, 0x80, 0x80),
++            mins: 0,
++            at: NONE,
++            title: Str::new(),
++            detail: Str::new(),
++            live: [0; LIVE],
++            n_live: 0,
++            live_at: 0,
++        }
++    }
++}
++
++#[derive(Clone, Copy)]
++pub struct Opt {
++    pub mins: u16,
++    pub start: u16,
++    pub end: u16,
++    pub disrupted: bool,
++    pub legs: [Leg; LEGS],
++    pub n_legs: u8,
++    pub steps: [Step; STEPS],
++    pub n_steps: u8,
++    /// `j` came for it
++    pub ready: bool,
++}
++
++impl Opt {
++    const fn new() -> Self {
++        Opt {
++            mins: 0,
++            start: NONE,
++            end: NONE,
++            disrupted: false,
++            legs: [Leg::new(); LEGS],
++            n_legs: 0,
++            steps: [Step::new(); STEPS],
++            n_steps: 0,
++            ready: false,
++        }
++    }
++}
++
++pub struct Model {
++    pub places: [Str<32>; PLACES],
++    pub n_places: usize,
++    /// the places came
++    pub have_places: bool,
++    pub to: Str<32>,
++    pub opts: [Opt; OPTS],
++    pub n_opts: usize,
++    pub status: Str<72>,
++}
++
++/// What a message changed.
++#[derive(Clone, Copy, PartialEq, Debug)]
++pub enum Effect {
++    Nothing,
++    Places,
++    /// new journey options (back to the top of the list)
++    Journeys,
++    /// an option, a step or the status: redraw
++    Changed,
++    /// live departures for option i
++    Live(usize),
++}
++
++fn num(f: &[u8]) -> Option<u16> {
++    if f.is_empty() || f.len() > 5 {
++        return None;
++    }
++    let mut n: u32 = 0;
++    for &c in f {
++        if !c.is_ascii_digit() {
++            return None;
++        }
++        n = n * 10 + (c - b'0') as u32;
++    }
++    (n <= u16::MAX as u32).then_some(n as u16)
++}
++
++fn hex(c: u8) -> Option<u8> {
++    match c {
++        b'0'..=b'9' => Some(c - b'0'),
++        b'a'..=b'f' => Some(c - b'a' + 10),
++        b'A'..=b'F' => Some(c - b'A' + 10),
++        _ => None,
++    }
++}
++
++/// `<kind><RRGGBB><rest>` → (kind, colour, rest)
++fn kind_colour(f: &[u8]) -> Option<(u8, Rgb, &[u8])> {
++    if f.len() < 7 {
++        return None;
++    }
++    let mut v = [0u8; 3];
++    for (i, b) in v.iter_mut().enumerate() {
++        *b = hex(f[1 + i * 2])? << 4 | hex(f[2 + i * 2])?;
++    }
++    Some((f[0], Rgb(v[0], v[1], v[2]), &f[7..]))
++}
++
++impl Model {
++    pub const fn new() -> Self {
++        Model {
++            places: [Str::new(); PLACES],
++            n_places: 0,
++            have_places: false,
++            to: Str::new(),
++            opts: [Opt::new(); OPTS],
++            n_opts: 0,
++            status: Str::new(),
++        }
++    }
++
++    pub fn apply(&mut self, m: &[u8], now: u32) -> Effect {
++        let Some((&t, rest)) = m.split_first() else { return Effect::Nothing };
++        let mut f = rest.split(|&b| b == b'\t');
++        match t {
++            b'P' => {
++                let Some(n) = f.next().and_then(num) else { return Effect::Nothing };
++                self.n_places = (n as usize).min(PLACES);
++                for p in self.places.iter_mut() {
++                    p.set(b"");
++                }
++                self.have_places = true;
++                self.status.set(b"");
++                Effect::Places
++            }
++            b'p' => {
++                let (Some(i), Some(name)) = (f.next().and_then(num), f.next()) else { return Effect::Nothing };
++                let i = i as usize;
++                if i >= self.n_places {
++                    return Effect::Nothing;
++                }
++                self.places[i].set(name);
++                Effect::Places
++            }
++            b'E' => {
++                self.status.set(rest);
++                Effect::Changed
++            }
++            b'J' => {
++                let Some(n) = f.next().and_then(num) else { return Effect::Nothing };
++                self.n_opts = (n as usize).min(OPTS);
++                for o in self.opts.iter_mut() {
++                    o.ready = false;
++                    o.n_legs = 0;
++                    o.n_steps = 0;
++                }
++                self.to.set(f.next().unwrap_or(b""));
++                self.status.set(b"");
++                Effect::Journeys
++            }
++            b'j' => {
++                let Some(i) = f.next().and_then(num) else { return Effect::Nothing };
++                let i = i as usize;
++                if i >= self.n_opts {
++                    return Effect::Nothing;
++                }
++                let o = &mut self.opts[i];
++                o.mins = f.next().and_then(num).unwrap_or(0);
++                o.start = f.next().and_then(num).unwrap_or(NONE);
++                o.end = f.next().and_then(num).unwrap_or(NONE);
++                o.n_steps = f.next().and_then(num).map_or(0, |n| (n as usize).min(STEPS) as u8);
++                o.disrupted = f.next().is_some_and(|x| x.contains(&b'd'));
++                o.n_legs = 0;
++                for l in f {
++                    if o.n_legs as usize == LEGS {
++                        break;
++                    }
++                    if let Some((kind, colour, label)) = kind_colour(l) {
++                        let leg = &mut o.legs[o.n_legs as usize];
++                        leg.kind = kind;
++                        leg.colour = colour;
++                        leg.label.set(label);
++                        o.n_legs += 1;
++                    }
++                }
++                o.ready = true;
++                Effect::Changed
++            }
++            b's' => {
++                let (Some(i), Some(k)) = (f.next().and_then(num), f.next().and_then(num)) else {
++                    return Effect::Nothing;
++                };
++                let (i, k) = (i as usize, k as usize);
++                if i >= self.n_opts || k >= self.opts[i].n_steps as usize {
++                    return Effect::Nothing;
++                }
++                let Some((kind, colour, _)) = f.next().and_then(kind_colour) else { return Effect::Nothing };
++                let s = &mut self.opts[i].steps[k];
++                s.kind = kind;
++                s.colour = colour;
++                s.mins = f.next().and_then(num).unwrap_or(0);
++                s.at = f.next().and_then(num).unwrap_or(NONE);
++                s.title.set(f.next().unwrap_or(b""));
++                s.detail.set(f.next().unwrap_or(b""));
++                s.n_live = 0;
++                Effect::Changed
++            }
++            b'l' => {
++                let (Some(i), Some(k)) = (f.next().and_then(num), f.next().and_then(num)) else {
++                    return Effect::Nothing;
++                };
++                let (i, k) = (i as usize, k as usize);
++                if i >= self.n_opts || k >= self.opts[i].n_steps as usize {
++                    return Effect::Nothing;
++                }
++                let s = &mut self.opts[i].steps[k];
++                s.n_live = 0;
++                s.live_at = now;
++                for v in f.next().unwrap_or(b"").split(|&b| b == b',') {
++                    if s.n_live as usize == LIVE {
++                        break;
++                    }
++                    if let Some(v) = num(v) {
++                        s.live[s.n_live as usize] = v;
++                        s.n_live += 1;
++                    }
++                }
++                Effect::Live(i)
++            }
++            _ => Effect::Nothing,
++        }
++    }
++}
++
++/// Minutes from `now` (local minutes of the day, seconds as 0..60) to `at`, the nearest way round midnight.
++pub fn mins_until(at: u16, now_min: u16, now_sec: u8) -> i32 {
++    let mut d = (at as i32) * 60 - (now_min as i32 * 60 + now_sec as i32);
++    if d < -720 * 60 {
++        d += 1440 * 60;
++    } else if d > 720 * 60 {
++        d -= 1440 * 60;
++    }
++    // a part minute counts as a whole one ahead, none behind (Citymapper's "leave in 1" till it is time)
++    if d > 0 { (d + 59) / 60 } else { d / 60 }
++}
++
++/// Minutes left for live departure `secs` given at `at` ms, at `now` ms.
++pub fn live_mins(secs: u16, at: u32, now: u32) -> i32 {
++    let gone = (now.wrapping_sub(at) / 1000) as i32;
++    (secs as i32 - gone) / 60
++}
++
++#[cfg(all(test, not(any(target_os = "none", wp2_sim))))]
++mod tests {
++    use super::*;
++
++    #[test]
++    fn journeys() {
++        let mut m = Model::new();
++        assert_eq!(m.apply(b"P2", 0), Effect::Places);
++        m.apply(b"p0\tHome", 0);
++        m.apply(b"p1\tUni", 0);
++        assert_eq!(m.places[1].get(), "Uni");
++        assert_eq!(m.apply(b"J2\tHome", 0), Effect::Journeys);
++        m.apply(b"j0\t24\t540\t564\t3\td\tW808080 6\tBDC241F139\tW808080 8", 0);
++        let o = &m.opts[0];
++        assert!(o.ready && o.disrupted);
++        assert_eq!((o.mins, o.start, o.end, o.n_steps, o.n_legs), (24, 540, 564, 3, 3));
++        assert_eq!(o.legs[1].kind, b'B');
++        assert_eq!(o.legs[1].colour, Rgb(0xDC, 0x24, 0x1F));
++        assert_eq!(o.legs[1].label.get(), "139");
++        m.apply(b"s0\t1\tBDC241F\t21\t541\t139 to Waterloo Station\tGet off at Waterloo \xc2\xb7 16 stops", 0);
++        assert_eq!(m.opts[0].steps[1].title.get(), "139 to Waterloo Station");
++        assert_eq!(m.opts[0].steps[1].at, 541);
++        assert_eq!(m.apply(b"l0\t1\t120,540,900,1200", 5000), Effect::Live(0));
++        assert_eq!(m.opts[0].steps[1].n_live, 3);
++        assert_eq!(live_mins(120, 5000, 65_000), 1);
++        // out of range, bad colour
++        assert_eq!(m.apply(b"s0\t3\tB000000\t1\t\tx\ty", 0), Effect::Nothing);
++        assert_eq!(m.apply(b"s0\t2\tBzz0000\t1\t\tx\ty", 0), Effect::Nothing);
++        assert_eq!(m.apply(b"j7\t1", 0), Effect::Nothing);
++    }
++
++    #[test]
++    fn until() {
++        assert_eq!(mins_until(545, 540, 0), 5);
++        assert_eq!(mins_until(545, 540, 30), 5);
++        assert_eq!(mins_until(540, 540, 30), 0);
++        assert_eq!(mins_until(5, 1435, 0), 10);
++        assert_eq!(mins_until(1435, 5, 0), -10);
++    }
++}

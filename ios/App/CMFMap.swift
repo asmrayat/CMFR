@@ -3,7 +3,7 @@ import CoreLocation
 import SwiftUI
 import WireKit
 
-// CMF Map: the phone half of the CMF Watch Pro 2's map apps (Maps, Navigation, Offline Maps), and nothing else.
+// CMF Map: the phone half of the CMF Watch Pro 2's map apps (Maps, Navigation, Offline Maps) and Transit (London, TfL), and nothing else.
 // One page: the watch and what is on it, what keeps the maps working with the phone in a pocket, the map apps.
 
 @main
@@ -225,10 +225,12 @@ struct HomeView: View {
 
     private var appsCard: some View {
         VStack(alignment: .leading, spacing: 4) {
-            Text("Map apps").font(.headline).padding(.bottom, 6)
+            Text("Watch apps").font(.headline).padding(.bottom, 6)
             link("Maps", "map", "Search, places, routes and turn by turn on the watch") { AtlasPage() }
             Divider()
             link("Navigation", "arrow.triangle.turn.up.right.diamond", "Plan a route here or paste a Google Maps link") { NavPage() }
+            Divider()
+            link("Transit", "tram.fill", "London buses, Tube and trains to your saved places, live") { TransitPage() }
             Divider()
             link("Offline Maps", "map.circle", "Save an area to the watch: it works without the phone") { MapsPage() }
         }

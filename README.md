@@ -5,6 +5,11 @@ The phone half of the **CMF Watch Pro 2**'s map apps, and nothing else: **Maps**
 watch; it works without the phone). The watch draws the maps itself from OpenStreetMap data the phone sends, now
 with **buildings** when you zoom in close.
 
+**Transit** (London): save places on the phone (Home, Work, Uni…), then on the watch tap one to see the routes
+from wherever you are: walks, bus numbers and Tube/rail lines in their colours, where to get off, a "leave in N
+min" countdown (a buzz when it is time) and the next live departures at your stop. Routes come from TfL's Journey
+Planner and arrivals API (no account needed; an optional free app key in the Transit page). Powered by TfL Open Data.
+
 Built for use with the phone in your pocket: set CMF Map's location to **Always**, and when a map app on the watch
 talks, CMF Map wakes and keeps running in the background (a low-power location session) until two minutes after
 the watch goes quiet.
@@ -36,3 +41,4 @@ Every push to `main` runs **Build CMF Map** (`.github/workflows/build-ios.yml`):
 
 GPL-3.0 (see LICENSE). Based on CMFX by InukaAsith. Contains code from FMC Companion (MIT, THIRD_PARTY_FMC_LICENSE)
 and TwinDesk (GPL-3.0). Map data © OpenStreetMap contributors, OpenFreeMap.
+Transit: Powered by TfL Open Data (contains OS data © Crown copyright and database rights).

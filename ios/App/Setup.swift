@@ -3,7 +3,7 @@ import Observation
 import UIKit
 import WireKit
 
-// What CMF Map puts on the watch: the App Loader and the three map apps, all inside this build (CI builds them from
+// What CMF Map puts on the watch: the App Loader, the three map apps and Transit, all inside this build (CI builds them from
 // cmf-watch-sdk source: ios/fetch-loader.sh, ios/fetch-apps.sh). Installed over K, with the listener paused.
 
 /// The App Loader in this build.
@@ -23,14 +23,14 @@ struct BundledApp: Identifiable {
     var header: PackageHeader? { parseHeader(package) }
     var id: String { file }
 
-    /// The three map apps, in the order the home page lists them.
+    /// The watch apps, in the order the home page lists them.
     static let all: [BundledApp] = {
         struct Entry: Decodable { let file: String; let name: String }
         // the build copies App/WatchApps' files flat into the bundle
         guard let dir = Bundle.main.resourceURL,
               let list = Bundle.main.url(forResource: "apps", withExtension: "json").flatMap({ try? Data(contentsOf: $0) }),
               let entries = try? JSONDecoder().decode([Entry].self, from: list) else { return [] }
-        let order = ["Maps", "Navigation", "Offline Maps"] // AtlasService, NavService, MapsService .app
+        let order = ["Maps", "Navigation", "Transit", "Offline Maps"] // AtlasService, NavService, TransitService, MapsService .app
         return entries.compactMap { e in
             guard let pkg = try? Data(contentsOf: dir.appending(path: e.file)) else { return nil }
             return BundledApp(file: e.file, name: e.name, package: pkg)

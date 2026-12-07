@@ -3,7 +3,7 @@ import Foundation
 import UIKit
 import WireKit
 
-// CMF Map's phone side of the map watch apps (Maps, Navigation, Offline Maps) (cmf-watch-sdk sdk/examples): each app's messages go to its service here,
+// CMF Map's phone side of the watch apps (Maps, Navigation, Offline Maps, Transit) (cmf-watch-sdk sdk/examples): each app's messages go to its service here,
 // by the app's name in the loader. RPCListener's link wakes the app (BLE notify) when a watch app talks, and a
 // service only works while its app is open on the watch, or while the user does something here (Mail alone checks
 // the inbox each minute, and only while Mail is open on the watch).
@@ -22,6 +22,7 @@ import WireKit
     let maps = MapsService()
     let nav = NavService()
     let atlas = AtlasService()
+    let transit = TransitService()
 
     /// slot → app name, from the loader (RPCListener).
     private(set) var apps: [Int: String] = [:]
@@ -33,7 +34,7 @@ import WireKit
     var linked: Bool { session != nil }
 
     private var services: [String: WatchService] {
-        [MapsService.app: maps, NavService.app: nav, AtlasService.app: atlas]
+        [MapsService.app: maps, NavService.app: nav, AtlasService.app: atlas, TransitService.app: transit]
     }
 
     func attach(_ s: KSession?, apps: [Int: String]) {
