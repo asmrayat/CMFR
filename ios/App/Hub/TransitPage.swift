@@ -7,7 +7,7 @@ import SwiftUI
 struct TransitPage: View {
     @State private var t = Hub.shared.transit
     @State private var query = ""
-    @State private var results: [SavedPlace] = []
+    @State private var results: [Found] = []
     @State private var searching = false
     /// a found place being saved, and its name
     @State private var saving: SavedPlace?
@@ -39,12 +39,19 @@ struct TransitPage: View {
             }
             .pickerStyle(.segmented)
             if searching { Working(text: "Searching…") }
-            ForEach(results) { p in
+            ForEach(results) { r in
+                let p = r.place
                 HStack(spacing: 10) {
                     Button { go(p) } label: {
                         VStack(alignment: .leading, spacing: 2) {
                             Text(p.name).foregroundStyle(TDColor.text)
-                            Text(p.detail).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                            HStack(spacing: 3) {
+                                // a station: its lines' colours
+                                ForEach(r.colours, id: \.self) { c in
+                                    RoundedRectangle(cornerRadius: 2).fill(Color(hex: c)).frame(width: 10, height: 12)
+                                }
+                                Text(p.detail).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                            }
                         }
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .contentShape(Rectangle())

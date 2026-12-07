@@ -90,6 +90,25 @@ public struct TransitLine: Sendable, Equatable {
     public var right: String
 }
 
+/// A station TfL's search found.
+public struct TransitStation: Sendable, Equatable {
+    public var id: String
+    public var name: String
+    public var lat: Double
+    public var lon: Double
+    /// "1", "2+3"; nil outside London's zones
+    public var zone: String?
+    public var modes: [String]
+    /// its lines' colours (RRGGBB), once looked up
+    public var colours: [String] = []
+
+    /// "Zone 1", else what it is
+    public var detail: String {
+        if let zone { return "Zone \(zone)" }
+        return modes.contains("national-rail") ? "Rail" : (modes.first?.capitalized ?? "")
+    }
+}
+
 public enum Tfl {
     public static let modes = "tube,bus,walking,overground,elizabeth-line,dlr,national-rail,tram"
     public static let attribution = "Powered by TfL Open Data"
@@ -110,6 +129,100 @@ public enum Tfl {
               var c = URLComponents(string: "https://api.tfl.gov.uk/StopPoint/\(id)/Arrivals") else { return nil }
         if let key, !key.isEmpty { c.queryItems = [.init(name: "app_key", value: key)] }
         return c.url
+    }
+
+    /// Stations by name, partly typed ("earl" finds Earl's Court).
+    public static func stationSearchURL(_ q: String, key: String?) -> URL? {
+        guard let t = q.trimmingCharacters(in: .whitespaces).addingPercentEncoding(withAllowedCharacters: .alphanumerics),
+              !t.isEmpty, var c = URLComponents(string: "https://api.tfl.gov.uk/StopPoint/Search/\(t)") else { return nil }
+        c.queryItems = [.init(name: "modes", value: "tube,overground,elizabeth-line,dlr,national-rail,tram"),
+                        .init(name: "maxResults", value: "12")]
+        if let key, !key.isEmpty { c.queryItems!.append(.init(name: "app_key", value: key)) }
+        return c.url
+    }
+
+    /// A stop's own details (its lines).
+    public static func stopURL(_ id: String, key: String?) -> URL? {
+        guard let i = id.addingPercentEncoding(withAllowedCharacters: .alphanumerics),
+              var c = URLComponents(string: "https://api.tfl.gov.uk/StopPoint/\(i)") else { return nil }
+        if let key, !key.isEmpty { c.queryItems = [.init(name: "app_key", value: key)] }
+        return c.url
+    }
+
+    /// "Earl's Court" as typed: lower case, letters, digits and single spaces ("&" and "'" dropped).
+    public static func norm(_ s: String) -> String {
+        let kept = s.lowercased().map { $0.isLetter || $0.isNumber ? String($0) : ($0 == " " || $0 == "-" ? " " : "") }.joined()
+        return kept.split(separator: " ").joined(separator: " ")
+    }
+
+    /// The stations a StopPoint search found, best first, as Citymapper ranks them: the name starting with what
+    /// was typed, then a word in it starting so, then anywhere; London's (with a zone) before the rest.
+    public static func stations(_ data: Data, typed: String) -> [TransitStation] {
+        guard let j = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let ms = j["matches"] as? [[String: Any]] else { return [] }
+        let q = norm(typed)
+        let found: [(score: Int, at: Int, s: TransitStation)] = ms.enumerated().compactMap { k, m in
+            guard let id = m["id"] as? String, let name = m["name"] as? String,
+                  let lat = m["lat"] as? Double, let lon = m["lon"] as? Double else { return nil }
+            let zone = (m["zone"] as? String).flatMap { $0.isEmpty || $0 == "NA" ? nil : $0 }
+            let st = TransitStation(id: id, name: stationName(name), lat: lat, lon: lon, zone: zone,
+                                    modes: (m["modes"] as? [String] ?? []).filter { $0 != "bus" })
+            let n = norm(st.name)
+            var score = 0
+            if n.hasPrefix(q) {
+                score = 300
+            } else if n.contains(q), wordStarts(n, q) {
+                score = 200
+            } else if n.contains(q) {
+                score = 100
+            }
+            if zone != nil { score += 40 }
+            if st.modes.contains(where: { ["tube", "elizabeth-line", "overground", "dlr"].contains($0) }) { score += 10 }
+            return (score, k, st)
+        }
+        return found.sorted { $0.score != $1.score ? $0.score > $1.score : $0.at < $1.at }.map(\.s)
+    }
+
+    /// The best station for words partly typed: only a strong match (its name, or a word in it, starts so).
+    public static func suggestion(_ data: Data, typed: String) -> TransitStation? {
+        guard let best = stations(data, typed: typed).first else { return nil }
+        let n = norm(best.name), q = norm(typed)
+        guard !q.isEmpty, n.hasPrefix(q) || wordStarts(n, q) else { return nil }
+        return best
+    }
+
+    /// A word in `n` starts with what was typed (from its first word on: "court" in "earls court").
+    static func wordStarts(_ n: String, _ q: String) -> Bool {
+        let words = n.split(separator: " ").map(String.init)
+        for k in words.indices where words[k...].joined(separator: " ").hasPrefix(q) {
+            return true
+        }
+        return false
+    }
+
+    /// A stop's train lines' colours (not its buses), from its details.
+    public static func lineColours(_ data: Data) -> [String] {
+        guard let j = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let groups = j["lineModeGroups"] as? [[String: Any]] else { return [] }
+        var out: [String] = []
+        for g in groups {
+            guard let mode = g["modeName"] as? String, mode != "bus", mode != "coach",
+                  let ids = g["lineIdentifier"] as? [String] else { continue }
+            for id in ids {
+                let c = colour(mode: mode, line: id)
+                if !out.contains(c) { out.append(c) }
+            }
+        }
+        return Array(out.prefix(4))
+    }
+
+    /// "Earl's Court Underground Station" → "Earl's Court".
+    static func stationName(_ s: String) -> String {
+        var t = short(s)
+        for suffix in [" Overground Station", " Tram Stop", " Station"] where t.hasSuffix(suffix) {
+            t = String(t.dropLast(suffix.count))
+        }
+        return t.replacingOccurrences(of: "  ", with: " ")
     }
 
     /// TfL's reason when it planned nothing (outside London, too far…), short.
@@ -313,6 +426,8 @@ public enum TransitProto {
         case places
         /// a search for a place (the words typed or said on the watch)
         case search(String)
+        /// the best station for the words typed so far
+        case suggest(String)
         /// routes to place i of the list shown, by train, bus or any
         case plan(Int, TransitMode)
         /// the last routes again
@@ -335,6 +450,8 @@ public enum TransitProto {
         case UInt8(ascii: "Q"):
             let q = rest.trimmingCharacters(in: .whitespaces)
             return q.isEmpty ? nil : .search(q)
+        case UInt8(ascii: "S"):
+            return rest.isEmpty ? nil : .suggest(rest)
         default: return nil
         }
     }
@@ -347,13 +464,25 @@ public enum TransitProto {
 
     static let tab = Data([9])
 
-    /// A list for the watch to pick from: `title` ("Where to?", or what was searched for), then (name, detail) each.
-    public static func places(_ title: String, _ items: [(name: String, detail: String)]) -> [Data] {
+    /// A list for the watch to pick from: `title` ("Where to?", or what was searched for), then (name, detail,
+    /// a station's line colours) each.
+    public static func places(_ title: String, _ items: [(name: String, detail: String, colours: [String])]) -> [Data] {
         let items = Array(items.prefix(8))
         return [Data("P\(items.count)\t".utf8) + f(title, 31)] + items.enumerated().map { i, p in
-            let m = Data("p\(i)\t".utf8) + f(p.name, 31)
-            return p.detail.isEmpty ? m : m + tab + f(p.detail, 39)
+            var m = Data("p\(i)\t".utf8) + f(p.name, 31)
+            if !p.detail.isEmpty || !p.colours.isEmpty { m += tab + f(p.detail, 39) }
+            if !p.colours.isEmpty { m += tab + Data(p.colours.prefix(4).joined(separator: ",").utf8) }
+            return m
         }
+    }
+
+    /// The best station for `typed` (none: the chip goes).
+    public static func suggest(_ typed: String, _ st: TransitStation?) -> Data {
+        var m = Data("G".utf8) + f(typed, 39)
+        if let st {
+            m += tab + f(st.name, 31) + tab + f(st.detail, 39) + tab + Data(st.colours.prefix(4).joined(separator: ",").utf8)
+        }
+        return m
     }
 
     public static func status(_ s: String) -> Data { Data("E".utf8) + f(s, 71) }

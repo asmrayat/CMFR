@@ -19,6 +19,13 @@ struct SavedPlace: Codable, Identifiable, Hashable {
     func same(_ o: SavedPlace) -> Bool { abs(lat - o.lat) < 0.0003 && abs(lon - o.lon) < 0.0003 }
 }
 
+/// A place a search found, with a station's line colours.
+struct Found: Identifiable {
+    let place: SavedPlace
+    let colours: [String]
+    var id: UUID { place.id }
+}
+
 @MainActor @Observable final class TransitService: WatchService {
     static let app = "Transit"
     private static let placesKey = "transit-places"
@@ -46,6 +53,10 @@ struct SavedPlace: Codable, Identifiable, Hashable {
 
     /// The list the watch shows (its `J i` picks from it), and the place planned last (`F` plans it again).
     private var shown: [SavedPlace] = []
+    /// the station suggested while typing on the watch (`J8`), the words it is for, line colours by station
+    private var suggested: SavedPlace?
+    private var suggestFor = ""
+    private var lineColours: [String: [String]] = [:]
     private var target: SavedPlace?
     /// the route shown in full (on the watch, and on the page), its lines
     private(set) var detailOf: Int?
@@ -111,6 +122,15 @@ struct SavedPlace: Codable, Identifiable, Hashable {
             Task { await sendWhereTo() }
         case .search(let q):
             Task { _ = await search(q) }
+        case .suggest(let q):
+            Task { await suggest(q) }
+        case .plan(8, let mode):
+            guard let suggested else {
+                Task { await say("Type it again") }
+                return
+            }
+            self.mode = mode
+            Task { await plan(suggested) }
         case .plan(let i, let mode):
             guard shown.indices.contains(i) else {
                 Task { await say("That list is old: pick again") }
@@ -133,7 +153,7 @@ struct SavedPlace: Codable, Identifiable, Hashable {
 
     private func sendWhereTo() async {
         shown = whereTo
-        await send(TransitProto.places("Where to?", shown.map { (name: $0.name, detail: "") }))
+        await send(TransitProto.places("Where to?", shown.map { (name: $0.name, detail: "", colours: []) }))
     }
 
     private func say(_ s: String) async {
@@ -141,17 +161,55 @@ struct SavedPlace: Codable, Identifiable, Hashable {
         await send([TransitProto.status(s)])
     }
 
-    /// Places matching `q` near here; the watch gets them as its list (it asked, or it is open).
-    func search(_ q: String) async -> [SavedPlace] {
+    /// Stations first (as Citymapper: what was typed, partly, finds them; their lines' colours), then other places
+    /// matching `q` near here; the watch gets them as its list (it asked, or it is open).
+    func search(_ q: String) async -> [Found] {
         await say("Searching\u{2026}")
-        let found = await Place.search(q).prefix(8).map {
-            SavedPlace(name: $0.name, detail: $0.detail, lat: $0.lat, lon: $0.lon)
+        let sts = await stations(q)
+        var found = sts.prefix(5).map {
+            Found(place: SavedPlace(name: $0.name, detail: $0.detail, lat: $0.lat, lon: $0.lon), colours: $0.colours)
+        }
+        for p in await Place.search(q) where found.count < 8 {
+            let sp = SavedPlace(name: p.name, detail: p.detail, lat: p.lat, lon: p.lon)
+            // a station found twice (by TfL and the map): once
+            guard !found.contains(where: { $0.place.same(sp) || Tfl.norm($0.place.name) == Tfl.norm(sp.name) }) else { continue }
+            found.append(Found(place: sp, colours: []))
         }
         status = found.isEmpty ? "Nothing found for \u{201c}\(q)\u{201d}" : nil
-        shown = Array(found)
-        await send(TransitProto.places(q, shown.map { (name: $0.name, detail: $0.detail) }))
+        shown = found.map(\.place)
+        await send(TransitProto.places(q, found.map { (name: $0.place.name, detail: $0.place.detail, colours: $0.colours) }))
         if found.isEmpty { await send([TransitProto.status(status ?? "")]) }
-        return Array(found)
+        return found
+    }
+
+    /// The best station for the words typed so far on the watch (the newest words win).
+    private func suggest(_ q: String) async {
+        suggestFor = q
+        let st = await stations(q, colours: 1).first.flatMap { (s: TransitStation) -> TransitStation? in
+            let n = Tfl.norm(s.name), t = Tfl.norm(q)
+            return n.hasPrefix(t) || n.contains(" " + t) ? s : nil
+        }
+        guard suggestFor == q else { return }
+        suggested = st.map { SavedPlace(name: $0.name, detail: $0.detail, lat: $0.lat, lon: $0.lon) }
+        await send([TransitProto.suggest(q, st)])
+    }
+
+    /// TfL's stations for `q`, best first (only those whose name has the words, unless none has), the first
+    /// `colours` with their lines' colours.
+    private func stations(_ q: String, colours: Int = 4) async -> [TransitStation] {
+        guard let url = Tfl.stationSearchURL(q, key: appKey), let (data, code) = await get(url), code == 200 else { return [] }
+        var all = Tfl.stations(data, typed: q)
+        let t = Tfl.norm(q)
+        let named = all.filter { Tfl.norm($0.name).contains(t) }
+        all = named.isEmpty ? Array(all.prefix(2)) : named
+        for k in all.indices.prefix(colours) {
+            let id = all[k].id
+            if lineColours[id] == nil, let url = Tfl.stopURL(id, key: appKey), let (d, c) = await get(url), c == 200 {
+                lineColours[id] = Tfl.lineColours(d)
+            }
+            all[k].colours = lineColours[id] ?? []
+        }
+        return all
     }
 
     /// Routes from here to `p`: on the page, and to the watch (it asked, or it is open: then it shows them).

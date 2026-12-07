@@ -153,8 +153,24 @@ import HubKit
     #expect(TransitProto.parse(Data("O2".utf8)) == .detail(2))
     #expect(TransitProto.parse(Data("R".utf8)) == .places && TransitProto.parse(Data("F".utf8)) == .again)
     #expect(TransitProto.parse(Data("QKings Cross".utf8)) == .search("Kings Cross") && TransitProto.parse(Data("Q ".utf8)) == nil)
-    #expect(TransitProto.places("Where to?", [("Home", ""), ("Work\tplace", "1 Main St")]).map { String(decoding: $0, as: UTF8.self) }
-        == ["P2\tWhere to?", "p0\tHome", "p1\tWork place\t1 Main St"])
+    #expect(TransitProto.places("Where to?", [("Home", "", []), ("Work\tplace", "1 Main St", []), ("Earl's Court", "Zone 1", ["00782A", "003688"])])
+        .map { String(decoding: $0, as: UTF8.self) }
+        == ["P3\tWhere to?", "p0\tHome", "p1\tWork place\t1 Main St", "p2\tEarl's Court\tZone 1\t00782A,003688"])
+    #expect(TransitProto.parse(Data("SEarl".utf8)) == .suggest("Earl") && TransitProto.parse(Data("J8\tb".utf8)) == .plan(8, .bus))
+
+    // stations, partly typed, ranked as Citymapper does (TfL's own order puts Bearley first, Box Hill before Oxford Circus)
+    let earl = #"{"matches":[{"id":"910GBEARLEY","name":"Bearley Rail Station","modes":["national-rail"],"lat":52.24,"lon":-1.75},{"id":"910GERLFLD","name":"Earlsfield Rail Station","modes":["national-rail"],"zone":"3","lat":51.44,"lon":-0.19},{"id":"940GZZLUECT","name":"Earl's Court Underground Station","modes":["tube"],"zone":"1","lat":51.49,"lon":-0.19},{"id":"910GEARLSWD","name":"Earlswood (Surrey) Rail Station","modes":["national-rail"],"lat":51.23,"lon":-0.17}]}"#
+    let st = Tfl.stations(Data(earl.utf8), typed: "earl")
+    #expect(st.map(\.name) == ["Earl's Court", "Earlsfield", "Earlswood (Surrey)", "Bearley"])
+    #expect(st[0].detail == "Zone 1" && st[2].detail == "Rail")
+    #expect(Tfl.suggestion(Data(earl.utf8), typed: "earls c")?.name == "Earl's Court")
+    #expect(Tfl.suggestion(Data(earl.utf8), typed: "arley") == nil)
+    let ox = #"{"matches":[{"id":"910GBOXHAWH","name":"Box Hill & Westhumble Rail Station","modes":["national-rail","bus"],"zone":"NA","lat":51.25,"lon":-0.33},{"id":"940GZZLUOXC","name":"Oxford Circus Underground Station","modes":["tube"],"zone":"1","lat":51.51,"lon":-0.14}]}"#
+    #expect(Tfl.stations(Data(ox.utf8), typed: "ox").map(\.name) == ["Oxford Circus", "Box Hill & Westhumble"])
+    let ect = #"{"lineModeGroups":[{"modeName":"bus","lineIdentifier":["74","328"]},{"modeName":"tube","lineIdentifier":["district","piccadilly"]}]}"#
+    #expect(Tfl.lineColours(Data(ect.utf8)) == ["00782A", "003688"])
+    #expect(TransitProto.suggest("Earl", st[0]) == Data("GEarl\tEarl's Court\tZone 1\t".utf8))
+    #expect(TransitProto.suggest("Zzz", nil) == Data("GZzz".utf8))
 
     // live: a station's departures the route's way (TfL's direction), with where they go and the platform
     let arr = #"[{"lineId":"bakerloo","direction":"inbound","destinationName":"Elephant & Castle Underground Station","platformName":"Southbound - Platform 4","timeToStation":300},{"lineId":"bakerloo","direction":"outbound","destinationName":"Harrow & Wealdstone Underground Station","platformName":"Northbound - Platform 3","timeToStation":60},{"lineId":"bakerloo","direction":"inbound","destinationName":"Lambeth North Underground Station","platformName":"Southbound - Platform 4","timeToStation":120},{"lineId":"jubilee","direction":"inbound","destinationName":"Stratford","timeToStation":30}]"#

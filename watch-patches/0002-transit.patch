@@ -1,9 +1,9 @@
 diff --git a/hosts/transithost.py b/hosts/transithost.py
 new file mode 100644
-index 0000000..ccfdd4b
+index 0000000..9622ae4
 --- /dev/null
 +++ b/hosts/transithost.py
-@@ -0,0 +1,100 @@
+@@ -0,0 +1,107 @@
 +"""Stand-in for CMF Map's Transit service (examples/transit/src/model.rs has the protocol): saved places, a search,
 +and made-up London routes timed from now (Plaistow to Earl's Court, as Citymapper shows it), with live departures
 +and a route in full, for the simulator.
@@ -15,9 +15,10 @@ index 0000000..ccfdd4b
 +sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1] / "src"))
 +from wp2apps.channel import SimChannel, send_when_open  # noqa: E402
 +
-+SAVED = [("Home", ""), ("Uni (GCU London)", "")]
-+FOUND = [("Earl's Court", "Underground station, London SW5"), ("Earls Court Road", "London W8"),
-+         ("Earl's Court Exhibition Centre", "Warwick Road, London")]
++SAVED = [("Home", "", ""), ("Uni (GCU London)", "", "")]
++# what a search finds: stations first (their lines' colours, their zone), then other places
++FOUND = [("Earl's Court", "Zone 1", "00782A,003688"), ("Earlsfield", "Zone 3", "4A6FD1"),
++         ("Earls Court Road", "London W8", ""), ("Earl's Court Exhibition Centre", "Warwick Road, London", "")]
 +DISTRICT, HC, PICC, BUS, WALK = "00782A", "F3A9BB", "003688", "DC241F", "8E8E93"
 +STOPS = ["West Ham", "Bromley-by-Bow", "Bow Road", "Mile End", "Stepney Green", "Whitechapel", "Aldgate East",
 +         "Tower Hill", "Monument", "Cannon Street", "Mansion House", "Blackfriars", "Temple", "Embankment",
@@ -75,12 +76,18 @@ index 0000000..ccfdd4b
 +                    await asyncio.sleep(0.5)
 +                title = "Where to?" if m == b"R" else m[1:].decode()
 +                await ch.send(f"P{len(shown)}\t{title}".encode())
-+                for i, (p, d) in enumerate(shown):
-+                    await ch.send((f"p{i}\t{p}" + (f"\t{d}" if d else "")).encode())
++                for i, (p, d, c) in enumerate(shown):
++                    await ch.send(f"p{i}\t{p}\t{d}\t{c}".encode())
++            elif m[:1] == b"S":
++                # the best station for the words typed so far
++                typed = m[1:].decode()
++                best = next((f for f in FOUND if f[2] and f[0].lower().replace("'", "").startswith(
++                    typed.lower().replace("'", ""))), None)
++                await ch.send(f"G{typed}\t{best[0]}\t{best[1]}\t{best[2]}".encode() if best else f"G{typed}".encode())
 +            elif m[:1] in (b"J", b"F"):
 +                if m[:1] == b"J":
 +                    i, mode = m[1:].decode().split("\t")
-+                    to = shown[int(i)][0]
++                    to = FOUND[0][0] if int(i) == 8 else shown[int(i)][0]
 +                await ch.send(("E" + "Finding routes…").encode())
 +                await asyncio.sleep(0.6)
 +                rs, t = routes(mode)
@@ -105,14 +112,14 @@ index 0000000..ccfdd4b
 +if __name__ == "__main__":
 +    asyncio.run(main())
 diff --git a/scripts/apps.tsv b/scripts/apps.tsv
-index 9331e86..8793ce3 100644
+index 9331e86..644c642 100644
 --- a/scripts/apps.tsv
 +++ b/scripts/apps.tsv
 @@ -13,3 +13,4 @@ spotify	18	Spotify Control
  spplayer	9	Spotify
  ytmusic	14	YouTube Music
  recorder	6	Recorder
-+transit	2	Transit
++transit	3	Transit
 diff --git a/sdk/Cargo.lock b/sdk/Cargo.lock
 index 2c97727..6354b62 100644
 --- a/sdk/Cargo.lock
@@ -179,15 +186,15 @@ index 0000000..97616c4
 +</svg>
 diff --git a/sdk/examples/transit/src/app.rs b/sdk/examples/transit/src/app.rs
 new file mode 100644
-index 0000000..f83b7a9
+index 0000000..d51be96
 --- /dev/null
 +++ b/sdk/examples/transit/src/app.rs
-@@ -0,0 +1,812 @@
+@@ -0,0 +1,838 @@
 +//! The screens, Citymapper's way: where to (search.rs: the keyboard, the dial, voice, saved and recent places),
 +//! train, bus or any, the routes from here, and one route in full (walk, line and platform, the next trains, every
 +//! stop, where to get off).
 +
-+use crate::model::{live_mins, mins_until, Effect, Line, Model, Opt, NONE};
++use crate::model::{live_mins, mins_until, Effect, Line, Model, Opt, NONE, SUGGESTED};
 +use crate::search::{Screen as Typing, Search, Tap};
 +use cmf_wp2_app::{Api, BUTTON, CROWN, MESSAGE, MSG_MAX, PAUSE, RESUME, TOUCH_DOWN, TOUCH_UP};
 +use cmf_wp2_ui::ask::Ask;
@@ -352,7 +359,12 @@ index 0000000..f83b7a9
 +        let timed = matches!(ui.screen, Screen::Routes | Screen::Detail(_));
 +        let tick = timed.then(|| TICK_MS.saturating_sub(now.wrapping_sub(ui.drawn_at)));
 +        let settle = ui.due.map(|t| t.wrapping_sub(now).min(SETTLE_MS));
-+        let w = [ui.motor.wait(), ui.ask.wait(now), tick, settle, hold].into_iter().flatten().min().unwrap_or(u32::MAX);
++        let suggest = (ui.screen == Screen::Search).then(|| ui.search.suggest_wait(now)).flatten();
++        let w = [ui.motor.wait(), ui.ask.wait(now), tick, settle, hold, suggest]
++            .into_iter()
++            .flatten()
++            .min()
++            .unwrap_or(u32::MAX);
 +        // the right swipe is back on a keyboard (it closes it)
 +        api.swipe_back(ui.screen == Screen::Search && matches!(ui.search.screen, Typing::Keys | Typing::Dial | Typing::Voice));
 +        let e = api.event(ui.search.dict.wait_ms(w));
@@ -375,6 +387,14 @@ index 0000000..f83b7a9
 +        let now = api.now();
 +        if ui.ask.due(now) {
 +            ui.resend();
++        }
++        if ui.screen == Screen::Search {
++            // the words rested: the best station for them (once; no asking again)
++            let mut out = [0u8; 64];
++            let n = ui.search.suggest_due(now, &mut out);
++            if n > 0 {
++                let _ = api.send(&out[..n]);
++            }
 +        }
 +        ui.refresh(now);
 +        if let Some(t) = ui.due {
@@ -516,7 +536,7 @@ index 0000000..f83b7a9
 +            }
 +            Screen::Mode(_) => self.go(Screen::Search),
 +            Screen::Routes => match self.place {
-+                Some(p) if p < model().n_places => self.go(Screen::Mode(p)),
++                Some(p) if p < model().n_places || p == SUGGESTED => self.go(Screen::Mode(p)),
 +                _ => self.go(Screen::Search),
 +            },
 +            Screen::Detail(_) => self.go(Screen::Routes),
@@ -589,7 +609,9 @@ index 0000000..f83b7a9
 +                self.motor.play(haptic::TICK);
 +                m.n_opts = 0;
 +                m.mode = MODES[k].0;
-+                m.to.set(m.places[p].get().as_bytes());
++                let mut name = Buf::new();
++                name.s(place_name(m, p));
++                m.to.set(name.get().as_bytes());
 +                m.status.set("Finding routes\u{2026}".as_bytes());
 +                self.place = Some(p);
 +                self.go(Screen::Routes);
@@ -644,6 +666,12 @@ index 0000000..f83b7a9
 +                // the typed words on the rotary keyboard: back to the keys
 +                self.motor.play(haptic::TICK);
 +                self.search.to_keys();
++                self.draw();
++            }
++            Typing::Keys if self.search.chip_hit(x, y, m) => {
++                // the station suggested: straight to train, bus or any
++                self.motor.play(haptic::TICK);
++                self.go(Screen::Mode(SUGGESTED));
 +                self.draw();
 +            }
 +            Typing::Keys => {
@@ -818,7 +846,7 @@ index 0000000..f83b7a9
 +fn draw_mode(s: &mut impl Surface, p: usize) {
 +    let m = model();
 +    let mut t = Buf::new();
-+    t.s("To ").s(m.places[p].get());
++    t.s("To ").s(place_name(m, p));
 +    header(s, 40, t.get(), WHITE);
 +    header(s, 66, "How do you want to go?", GREY);
 +    for (k, &(_, colour, name, what)) in MODES.iter().enumerate() {
@@ -828,6 +856,11 @@ index 0000000..f83b7a9
 +        font::draw(s, C - M_W + 74, y + 12, name, WHITE);
 +        font::fitted(s, C - M_W + 74, y + 40, what, 2 * M_W - 90, GREY);
 +    }
++}
++
++/// Place p of the list, or the station suggested while typing.
++fn place_name(m: &Model, p: usize) -> &str {
++    if p == SUGGESTED { m.suggest.name.get() } else { m.places[p].get() }
 +}
 +
 +/// A route's line: how tall it is.
@@ -1022,15 +1055,17 @@ index 0000000..96a6cfd
 +mod search;
 diff --git a/sdk/examples/transit/src/model.rs b/sdk/examples/transit/src/model.rs
 new file mode 100644
-index 0000000..425b5ff
+index 0000000..a8b36a3
 --- /dev/null
 +++ b/sdk/examples/transit/src/model.rs
-@@ -0,0 +1,403 @@
+@@ -0,0 +1,467 @@
 +//! Transit's state and its messages (no drawing here, so host tests can run it).
 +//!
 +//! Phone → watch (CMF Map TransitService, HubKit TransitProto). Text fields are split by a tab; a number is ASCII.
-+//! - `P<n>\t<title>`: a list of n places follows (the saved and recent ones, or what a search found);
-+//!   `p<i>\t<name>\t<detail>`: place i (detail: an address, or empty).
++//! - `P<n>\t<title>`: a list of n places follows (the saved and recent ones, or what a search found: stations
++//!   first); `p<i>\t<name>\t<detail>\t<colours>`: place i (detail: an address or a zone, or empty; colours: a
++//!   station's lines, `RRGGBB,RRGGBB…`, or empty).
++//! - `G<typed>\t<name>\t<detail>\t<colours>`: the best station for the words typed so far (empty name: none).
 +//! - `E<text>`: what the phone is doing, or why it couldn't (shown on the screen that waits for it).
 +//! - `J<n>\t<to>\t<mode>`: n routes to `to` follow (the old ones go); mode: t train, b bus, a any.
 +//! - `j<i>\t<mins>\t<start>\t<end>\t<first>\t<flags>\t<from>\t<leg>...`: route i. start/end: local minutes of the
@@ -1043,13 +1078,18 @@ index 0000000..425b5ff
 +//!
 +//! Kinds: W walk, B bus, T Tube, E Elizabeth line, O Overground, D DLR, R National Rail, M tram, X other.
 +//!
-+//! Watch → phone: `R` (the saved and recent places), `Q<text>` (search), `J<i>\t<mode>` (routes from here to
-+//! place i of the list shown), `F` (the last routes again), `O<i>` (route i's details, live departures fresh).
++//! Watch → phone: `R` (the saved and recent places), `Q<text>` (search), `S<text>` (the best station for the words
++//! typed so far), `J<i>\t<mode>` (routes from here to place i of the list shown; i = 8: the station suggested),
++//! `F` (the last routes again), `O<i>` (route i's details, live departures fresh).
 +
 +use cmf_wp2_ui::color::Rgb;
 +use cmf_wp2_ui::text::fit;
 +
 +pub const PLACES: usize = 8;
++/// `J8`: the station suggested while typing
++pub const SUGGESTED: usize = 8;
++/// a station's line colours shown
++pub const COLOURS: usize = 4;
 +pub const OPTS: usize = 5;
 +pub const LEGS: usize = 6;
 +pub const LIVE: usize = 3;
@@ -1151,9 +1191,22 @@ index 0000000..425b5ff
 +    }
 +}
 +
++/// The best station for the words typed so far.
++pub struct Suggest {
++    /// the words it is for
++    pub typed: Str<40>,
++    pub name: Str<32>,
++    pub detail: Str<40>,
++    pub colours: [Rgb; COLOURS],
++    pub n_colours: u8,
++}
++
 +pub struct Model {
 +    pub places: [Str<32>; PLACES],
 +    pub details: [Str<40>; PLACES],
++    pub colours: [[Rgb; COLOURS]; PLACES],
++    pub n_colours: [u8; PLACES],
++    pub suggest: Suggest,
 +    pub n_places: usize,
 +    /// the places came
 +    pub have_places: bool,
@@ -1184,6 +1237,27 @@ index 0000000..425b5ff
 +    Changed,
 +    /// route details (all of them once `got_lines == n_lines`)
 +    Detail,
++    /// a station suggested for the words typed
++    Suggest,
++}
++
++/// `RRGGBB,RRGGBB…` into `out`: how many.
++fn colours(f: &[u8], out: &mut [Rgb; COLOURS]) -> u8 {
++    let mut n = 0;
++    for c in f.split(|&b| b == b',') {
++        if n == COLOURS {
++            break;
++        }
++        let mut k = [b'X'; 7];
++        if c.len() == 6 {
++            k[1..].copy_from_slice(c);
++            if let Some((_, rgb, _)) = kind_colour(&k) {
++                out[n] = rgb;
++                n += 1;
++            }
++        }
++    }
++    n as u8
 +}
 +
 +fn num(f: &[u8]) -> Option<u16> {
@@ -1226,6 +1300,15 @@ index 0000000..425b5ff
 +        Model {
 +            places: [Str::new(); PLACES],
 +            details: [Str::new(); PLACES],
++            colours: [[Rgb(0, 0, 0); COLOURS]; PLACES],
++            n_colours: [0; PLACES],
++            suggest: Suggest {
++                typed: Str::new(),
++                name: Str::new(),
++                detail: Str::new(),
++                colours: [Rgb(0, 0, 0); COLOURS],
++                n_colours: 0,
++            },
 +            n_places: 0,
 +            have_places: false,
 +            title: Str::new(),
@@ -1255,6 +1338,7 @@ index 0000000..425b5ff
 +                for d in self.details.iter_mut() {
 +                    d.set(b"");
 +                }
++                self.n_colours = [0; PLACES];
 +                self.title.set(f.next().unwrap_or(b""));
 +                self.have_places = true;
 +                self.status.set(b"");
@@ -1268,7 +1352,16 @@ index 0000000..425b5ff
 +                }
 +                self.places[i].set(name);
 +                self.details[i].set(f.next().unwrap_or(b""));
++                self.n_colours[i] = colours(f.next().unwrap_or(b""), &mut self.colours[i]);
 +                Effect::Places
++            }
++            b'G' => {
++                let g = &mut self.suggest;
++                g.typed.set(f.next().unwrap_or(b""));
++                g.name.set(f.next().unwrap_or(b""));
++                g.detail.set(f.next().unwrap_or(b""));
++                g.n_colours = colours(f.next().unwrap_or(b""), &mut g.colours);
++                Effect::Suggest
 +            }
 +            b'E' => {
 +                self.status.set(rest);
@@ -1397,6 +1490,10 @@ index 0000000..425b5ff
 +        m.apply(b"p0\tHome", 0);
 +        m.apply(b"p1\tUni\t70 Cowcaddens Road", 0);
 +        assert_eq!((m.title.get(), m.places[1].get(), m.details[1].get()), ("Where to?", "Uni", "70 Cowcaddens Road"));
++        m.apply(b"p0\tEarl's Court\tZone 1\t00782A,003688,zz", 0);
++        assert_eq!((m.n_colours[0], m.colours[0][1]), (2, Rgb(0x00, 0x36, 0x88)));
++        assert_eq!(m.apply(b"GEarls\tEarl's Court\tZone 1\t00782A", 0), Effect::Suggest);
++        assert_eq!((m.suggest.typed.get(), m.suggest.name.get(), m.suggest.n_colours), ("Earls", "Earl's Court", 1));
 +        assert_eq!(m.apply(b"J2\tEarl's Court\tt", 0), Effect::Journeys);
 +        assert_eq!(m.mode, b't');
 +        m.apply(b"j0\t48\t480\t528\t485\td\tPlaistow\tW8E8E933\tT00782ADistrict\tW8E8E934", 0);
@@ -1431,15 +1528,15 @@ index 0000000..425b5ff
 +}
 diff --git a/sdk/examples/transit/src/search.rs b/sdk/examples/transit/src/search.rs
 new file mode 100644
-index 0000000..e969af8
+index 0000000..52c6a2f
 --- /dev/null
 +++ b/sdk/examples/transit/src/search.rs
-@@ -0,0 +1,507 @@
+@@ -0,0 +1,592 @@
 +//! Where to: Navigation's keyboard (examples/nav start.rs, as Spotify's), its rotary dial and voice typing, and the
 +//! places to pick from. The start: "Where to?" and the saved and recent places (`R`); typed words: `Q text`, the
 +//! places found come back (`P`, `p`: model.rs). A place tapped: the app asks train, bus or any, then plans.
 +
-+use crate::model::Model;
++use crate::model::{Model, COLOURS};
 +use cmf_wp2_app::Api;
 +use cmf_wp2_ui::color::{rgb565, Rgb, BLACK};
 +use cmf_wp2_ui::dial::{Act, Dial, Key};
@@ -1473,6 +1570,10 @@ index 0000000..e969af8
 +const KH: i32 = 58;
 +const KEYC: Rgb = Rgb(0x2A, 0x2A, 0x2A);
 +const RED: Rgb = Rgb(0xD7, 0x19, 0x21);
++/// The best station for the words typed so far: a chip between them and the keys, asked for after a pause.
++const CHIP_Y: i32 = 143;
++const CHIP_H: i32 = 38;
++const SUGGEST_MS: u32 = 450;
 +/// List: the rows under the query.
 +const LIST_Y: i32 = 86;
 +const LIST_ROWS: usize = 5;
@@ -1503,6 +1604,8 @@ index 0000000..e969af8
 +    pub dict: &'static mut Dictate,
 +    /// delete held on the keys: it repeats
 +    pub rep: Repeat,
++    /// when the words last changed (a suggestion is asked for once they rest), and they were asked for
++    typed_at: Option<u32>,
 +}
 +
 +#[derive(Clone, Copy, PartialEq)]
@@ -1539,6 +1642,7 @@ index 0000000..e969af8
 +            lit: None,
 +            dict: cmf_wp2_ui::dictate::kept(),
 +            rep: Repeat::new(),
++            typed_at: None,
 +        }
 +    }
 +
@@ -1550,6 +1654,7 @@ index 0000000..e969af8
 +            Screen::Start => self.draw_start(&mut s, m),
 +            Screen::Keys => {
 +                self.draw_query(&mut s);
++                self.draw_chip(&mut s, m);
 +                let sym = self.sym;
 +                each_key(sym, |k, _, _, _| draw_key(&mut s, sym, k, false));
 +                cmf_wp2_ui::dictate::mic_button(&mut s, MIC_X, MIC_Y);
@@ -1605,11 +1710,21 @@ index 0000000..e969af8
 +        font::centre(s, x0 + 28, y + h / 2 - 10, first, 0);
 +        let detail = m.details[i].get();
 +        let tw = x1 - x0 - 72;
-+        if detail.is_empty() {
++        let n = m.n_colours[i] as usize;
++        if detail.is_empty() && n == 0 {
 +            font::fitted(s, x0 + 52, y + h / 2 - 11, name, tw, W);
 +        } else {
 +            font::fitted(s, x0 + 52, y + 4, name, tw, W);
-+            font::fitted(s, x0 + 52, y + 28, detail, tw, GREY);
++            // a station: its lines' colours, then its zone
++            let mut dx = x0 + 52;
++            for c in &m.colours[i][..n.min(COLOURS)] {
++                rrect(s, dx, y + 31, 14, 18, 3, *c, CARD);
++                dx += 18;
++            }
++            if n > 0 {
++                dx += 6;
++            }
++            font::fitted(s, dx, y + 28, detail, x1 - 20 - dx, GREY);
 +        }
 +    }
 +
@@ -1631,6 +1746,65 @@ index 0000000..e969af8
 +            }
 +        }
 +        centre_fit(s, C, 110, &q[start..], max, W);
++    }
++
++    fn typed(&self) -> &str {
++        core::str::from_utf8(&self.query[..self.n_query]).unwrap_or("")
++    }
++
++    /// The station suggested for these very words.
++    fn chip_shown(&self, m: &Model) -> bool {
++        self.screen == Screen::Keys && self.n_query > 0 && !m.suggest.name.is_empty()
++            && m.suggest.typed.get().eq_ignore_ascii_case(self.typed())
++    }
++
++    /// The chip: the station's line colours, its name (Citymapper's one suggestion).
++    fn draw_chip(&self, s: &mut &'static Api, m: &Model) {
++        Surface::rect(s, 40, CHIP_Y, 386, CHIP_H, 0);
++        if !self.chip_shown(m) {
++            return;
++        }
++        let g = &m.suggest;
++        let n = g.n_colours as i32;
++        let name = g.name.get();
++        let w = (n * 18 + if n > 0 { 6 } else { 0 } + font::width(name) + 32).min(330);
++        let x = C - w / 2;
++        rrect(s, x, CHIP_Y, w, CHIP_H, CHIP_H / 2, Rgb(0x0A, 0x84, 0xFF), BLACK);
++        let mut cx = x + 16;
++        for c in &g.colours[..g.n_colours as usize] {
++            rrect(s, cx, CHIP_Y + 10, 14, 18, 3, *c, Rgb(0x0A, 0x84, 0xFF));
++            cx += 18;
++        }
++        if n > 0 {
++            cx += 6;
++        }
++        font::fitted(s, cx, CHIP_Y + 8, name, x + w - 14 - cx, W);
++    }
++
++    /// A tap on the suggested station.
++    pub fn chip_hit(&self, x: i32, y: i32, m: &Model) -> bool {
++        self.chip_shown(m) && (CHIP_Y - 4..CHIP_Y + CHIP_H + 2).contains(&y) && (x - C).abs() < 170
++    }
++
++    /// The words rested: `S text` into `out` once (0: not yet, or nothing to ask).
++    pub fn suggest_due(&mut self, now: u32, out: &mut [u8; 64]) -> usize {
++        match self.typed_at {
++            Some(t) if self.screen == Screen::Keys && now.wrapping_sub(t) >= SUGGEST_MS => {
++                self.typed_at = None;
++                if self.n_query < 2 {
++                    return 0;
++                }
++                out[0] = b'S';
++                out[1..1 + self.n_query].copy_from_slice(&self.query[..self.n_query]);
++                1 + self.n_query
++            }
++            _ => 0,
++        }
++    }
++
++    /// How long till a suggestion is due.
++    pub fn suggest_wait(&self, now: u32) -> Option<u32> {
++        self.typed_at.map(|t| SUGGEST_MS.saturating_sub(now.wrapping_sub(t)))
 +    }
 +
 +    /// On the rotary keyboard, a touch on the typed words: back to the keys.
@@ -1663,6 +1837,9 @@ index 0000000..e969af8
 +            return Tap::Redraw;
 +        }
 +        let Some(k) = hit else { return Tap::Shown };
++        if matches!(k, K::Ch(_) | K::Space | K::Del) {
++            self.typed_at = Some(api.now());
++        }
 +        match k {
 +            K::Ch(c) if self.n_query < QUERY => {
 +                // the first letter a capital, as the dial does
@@ -1694,6 +1871,8 @@ index 0000000..e969af8
 +            _ => {}
 +        }
 +        self.draw_query(&mut s);
++        // the old suggestion goes as the words change (unless it is for them)
++        self.draw_chip(&mut s, m);
 +        draw_key(&mut s, sym, k, true);
 +        self.lit = Some(k);
 +        Tap::Typed
@@ -1708,6 +1887,7 @@ index 0000000..e969af8
 +        out[1..1 + self.n_query].copy_from_slice(&self.query[..self.n_query]);
 +        m.n_places = 0;
 +        m.status.set("Searching\u{2026}".as_bytes());
++        self.typed_at = None;
 +        self.top = 0;
 +        self.lit = None;
 +        self.dial.cancel();
@@ -1780,6 +1960,7 @@ index 0000000..e969af8
 +            return false;
 +        }
 +        self.n_query -= 1;
++        self.typed_at = Some(api.now());
 +        self.draw_query(&mut { api });
 +        true
 +    }
@@ -1840,6 +2021,7 @@ index 0000000..e969af8
 +                    }
 +                    self.query[self.n_query..self.n_query + k].copy_from_slice(&t.as_bytes()[..k]);
 +                    self.n_query += k;
++                    self.typed_at = Some(0);
 +                }
 +                self.screen = Screen::Keys;
 +                true
