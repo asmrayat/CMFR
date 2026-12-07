@@ -5,7 +5,8 @@ The phone half of the **CMF Watch Pro 2**'s map apps, and nothing else: **Maps**
 watch; it works without the phone). The watch draws the maps itself from OpenStreetMap data the phone sends, now
 with **buildings** when you zoom in close.
 
-**Transit** (London), Citymapper's basic flow on the watch: **Where to?** on the same keyboard as Navigation (or
+**Transit** (London), Citymapper's basic flow on the watch: **From** (where you are, or a saved place or station)
+and **Where to?** on the same keyboard as Navigation (or
 its rotary dial, or voice), or a saved or recent place (Home, Work…); then **Train**, **Bus** or **Any**. From wherever
 you are you get the routes with their line badges, "08:05 from Plaistow" or the live "Next 2 · 6 min", and a "leave
 in N min" countdown (a buzz when it is time). Tap one for it in full: the walk, the line and its way and platform

@@ -27,8 +27,18 @@ struct TransitPage: View {
     private var whereCard: some View {
         VStack(alignment: .leading, spacing: 10) {
             Text("Where to?").font(.headline)
-            Text("From where you are now. On the watch: open Transit and tap \u{201c}Where to?\u{201d}.")
+            Text("On the watch: open Transit and tap \u{201c}Where to?\u{201d} (\u{201c}From\u{201d} changes the start).")
                 .font(.caption).foregroundStyle(.secondary)
+            HStack {
+                Text("From").font(.subheadline).foregroundStyle(.secondary)
+                Text(t.origin?.name ?? "Current location").font(.subheadline.bold()).foregroundStyle(TDColor.text)
+                Spacer()
+                if t.origin != nil {
+                    Button { Task { await t.setOrigin(nil) } } label: {
+                        Label("Current location", systemImage: "location.fill").font(.caption)
+                    }
+                }
+            }
             TextField("A station, a postcode, an address…", text: $query)
                 .onSubmit(search)
                 .submitLabel(.search)
@@ -56,6 +66,10 @@ struct TransitPage: View {
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .contentShape(Rectangle())
                     }
+                    Button { Task { await t.setOrigin(p) } } label: {
+                        Text("From").font(.caption.bold()).foregroundStyle(TDColor.accent)
+                    }
+                    .accessibilityLabel("Start from here")
                     Button {
                         saving = p
                         name = ""

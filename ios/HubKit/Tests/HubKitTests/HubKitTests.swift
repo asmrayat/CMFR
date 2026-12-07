@@ -157,6 +157,8 @@ import HubKit
         .map { String(decoding: $0, as: UTF8.self) }
         == ["P3\tWhere to?", "p0\tHome", "p1\tWork place\t1 Main St", "p2\tEarl's Court\tZone 1\t00782A,003688"])
     #expect(TransitProto.parse(Data("SEarl".utf8)) == .suggest("Earl") && TransitProto.parse(Data("J8\tb".utf8)) == .plan(8, .bus))
+    #expect(TransitProto.parse(Data("V".utf8)) == .origin(nil) && TransitProto.parse(Data("V2".utf8)) == .origin(2))
+    #expect(TransitProto.origin("Home") == Data("vHome".utf8) && TransitProto.origin(nil) == Data("v".utf8))
 
     // stations, partly typed, ranked as Citymapper does (TfL's own order puts Bearley first, Box Hill before Oxford Circus)
     let earl = #"{"matches":[{"id":"910GBEARLEY","name":"Bearley Rail Station","modes":["national-rail"],"lat":52.24,"lon":-1.75},{"id":"910GERLFLD","name":"Earlsfield Rail Station","modes":["national-rail"],"zone":"3","lat":51.44,"lon":-0.19},{"id":"940GZZLUECT","name":"Earl's Court Underground Station","modes":["tube"],"zone":"1","lat":51.49,"lon":-0.19},{"id":"910GEARLSWD","name":"Earlswood (Surrey) Rail Station","modes":["national-rail"],"lat":51.23,"lon":-0.17}]}"#

@@ -428,6 +428,8 @@ public enum TransitProto {
         case search(String)
         /// the best station for the words typed so far
         case suggest(String)
+        /// routes start from place i of the list shown (8: the station suggested); nil: from where you are
+        case origin(Int?)
         /// routes to place i of the list shown, by train, bus or any
         case plan(Int, TransitMode)
         /// the last routes again
@@ -452,6 +454,8 @@ public enum TransitProto {
             return q.isEmpty ? nil : .search(q)
         case UInt8(ascii: "S"):
             return rest.isEmpty ? nil : .suggest(rest)
+        case UInt8(ascii: "V"):
+            return rest.isEmpty ? .origin(nil) : Int(rest).map { .origin($0) }
         default: return nil
         }
     }
@@ -486,6 +490,9 @@ public enum TransitProto {
     }
 
     public static func status(_ s: String) -> Data { Data("E".utf8) + f(s, 71) }
+
+    /// Where routes start (empty: where you are).
+    public static func origin(_ name: String?) -> Data { Data("v".utf8) + f(name ?? "", 31) }
 
     /// Local minutes of the day (as the watch's clock, which the phone sets).
     public static func minute(_ d: Date?, in tz: TimeZone = .current) -> String {

@@ -48,6 +48,8 @@ struct Found: Identifiable {
     private(set) var departuresAt = Date.distantPast
     /// Train, bus or any: the last asked.
     var mode: TransitMode = .any
+    /// Where routes start (nil: where the phone is), as Citymapper's Start.
+    private(set) var origin: SavedPlace?
     var status: String?
     var working: String?
 
@@ -124,6 +126,13 @@ struct Found: Identifiable {
             Task { _ = await search(q) }
         case .suggest(let q):
             Task { await suggest(q) }
+        case .origin(let i):
+            let p: SavedPlace? = switch i {
+            case nil: nil
+            case 8?: suggested
+            case let i?: shown.indices.contains(i) ? shown[i] : nil
+            }
+            Task { await setOrigin(p) }
         case .plan(8, let mode):
             guard let suggested else {
                 Task { await say("Type it again") }
@@ -151,7 +160,14 @@ struct Found: Identifiable {
         try? await Hub.shared.send(Self.app, msgs)
     }
 
+    /// Routes start from `p` (nil: where the phone is): the watch shows it, with the places to go to again.
+    func setOrigin(_ p: SavedPlace?) async {
+        origin = p
+        await sendWhereTo()
+    }
+
     private func sendWhereTo() async {
+        await send([TransitProto.origin(origin?.name)])
         shown = whereTo
         await send(TransitProto.places("Where to?", shown.map { (name: $0.name, detail: "", colours: []) }))
     }
@@ -232,12 +248,18 @@ struct Found: Identifiable {
         working = "Finding routes to \(p.name)…"
         // an answer at once: the watch asks again every few seconds till one comes
         await say("Finding routes\u{2026}")
-        guard let here = await Hub.shared.nav.here() else {
-            await say(Hub.shared.nav.locationProblem)
-            return
+        // from the start picked, else from where the phone is
+        let start: (Double, Double)
+        if let origin {
+            start = (origin.lat, origin.lon)
+        } else {
+            guard let here = await Hub.shared.nav.here() else {
+                await say(Hub.shared.nav.locationProblem)
+                return
+            }
+            start = (here.coordinate.latitude, here.coordinate.longitude)
         }
-        let url = Tfl.journeyURL(from: (here.coordinate.latitude, here.coordinate.longitude), to: (p.lat, p.lon),
-                                 mode: mode, key: appKey)
+        let url = Tfl.journeyURL(from: start, to: (p.lat, p.lon), mode: mode, key: appKey)
         guard let (data, code) = await get(url) else {
             await say("No internet: couldn't reach TfL")
             return
