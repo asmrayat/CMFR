@@ -23,6 +23,7 @@ import WireKit
     let nav = NavService()
     let atlas = AtlasService()
     let transit = TransitService()
+    let askAI = AskAIService()
 
     /// slot → app name, from the loader (RPCListener).
     private(set) var apps: [Int: String] = [:]
@@ -34,7 +35,7 @@ import WireKit
     var linked: Bool { session != nil }
 
     private var services: [String: WatchService] {
-        [MapsService.app: maps, NavService.app: nav, AtlasService.app: atlas, TransitService.app: transit]
+        [MapsService.app: maps, NavService.app: nav, AtlasService.app: atlas, TransitService.app: transit, AskAIService.app: askAI]
     }
 
     func attach(_ s: KSession?, apps: [Int: String]) {

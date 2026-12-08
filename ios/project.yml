@@ -36,12 +36,12 @@ targets:
         CFBundleDisplayName: CMF Map
         UILaunchScreen: {}
         # the watch wakes the app by BLE; location keeps it running while a map app is in use (Hub.swift KeepAlive)
-        UIBackgroundModes: [bluetooth-central, location]
+        UIBackgroundModes: [bluetooth-central, location, audio]
         UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait]
         NSBluetoothAlwaysUsageDescription: CMF Map talks to your CMF Watch Pro 2 next to Nothing X.
         NSLocationWhenInUseUsageDescription: Maps, Navigation and Offline Maps on the watch use where you are.
         NSLocationAlwaysAndWhenInUseUsageDescription: Set Always so the maps on your watch work with the phone in your pocket.
-        NSSpeechRecognitionUsageDescription: Voice typing in the watch's map search turns what you say into text on this iPhone.
+        NSSpeechRecognitionUsageDescription: Voice typing on the watch (map search, Transit, Ask AI) turns what you say into text on this iPhone.
         # PhoneServices answers the watch's generic requests; only these two need a reason
         NSCalendarsFullAccessUsageDescription: Watch apps you allow show your upcoming events on the watch.
         NSRemindersFullAccessUsageDescription: Watch apps you allow show your reminders on the watch.

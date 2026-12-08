@@ -30,7 +30,7 @@ struct BundledApp: Identifiable {
         guard let dir = Bundle.main.resourceURL,
               let list = Bundle.main.url(forResource: "apps", withExtension: "json").flatMap({ try? Data(contentsOf: $0) }),
               let entries = try? JSONDecoder().decode([Entry].self, from: list) else { return [] }
-        let order = ["Maps", "Navigation", "Transit", "Offline Maps"] // AtlasService, NavService, TransitService, MapsService .app
+        let order = ["Maps", "Navigation", "Transit", "Ask AI", "Offline Maps"] // AtlasService, NavService, TransitService, AskAIService, MapsService .app
         return entries.compactMap { e in
             guard let pkg = try? Data(contentsOf: dir.appending(path: e.file)) else { return nil }
             return BundledApp(file: e.file, name: e.name, package: pkg)

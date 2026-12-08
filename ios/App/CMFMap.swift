@@ -234,6 +234,8 @@ struct HomeView: View {
             Divider()
             link("Transit", "tram.fill", "Like Citymapper: where to, train or bus, the next trains, platform and stops") { TransitPage() }
             Divider()
+            link("Ask AI", "sparkles", "Say a question on the watch, get a short answer (Gemini, ChatGPT or Claude)") { AskAIPage() }
+            Divider()
             link("Offline Maps", "map.circle", "Save an area to the watch: it works without the phone") { MapsPage() }
         }
         .glassCard()

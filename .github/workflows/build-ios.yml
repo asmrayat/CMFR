@@ -27,7 +27,7 @@ env:
   SDK_REF: 6ae99a324ea4a90752ff6dd8252b9fbb2d192e94
   LOADER_VERSION: '13'
   # the map apps and Transit (scripts/apps.tsv's crates)
-  MAP_APPS: atlas maps nav transit
+  MAP_APPS: atlas maps nav transit askai
 
 jobs:
   watch:

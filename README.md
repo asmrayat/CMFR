@@ -8,6 +8,11 @@ drawn by the watch itself from OpenStreetMap data, with **buildings** when you z
 coarse first and sharpen; zooming stretches the last one at once while the next is made. One crown turn is one
 zoom step.
 
+**Ask AI**: say a question on the watch and read a short answer, made for the small screen (the answer first,
+a few sentences, plain text). CMF Map writes your words down, asks Gemini, ChatGPT or Claude with your own API key
+(kept in the Keychain; set it on the Ask AI page), with web search for anything current, and can read the answer
+aloud on the phone (to AirPods when they're in). A follow-up keeps the conversation; opening the app starts a new one.
+
 **Transit** (London), Citymapper's basic flow on the watch: **From** (where you are, or a saved place or station)
 and **Where to?** on the same keyboard as Navigation (or
 its rotary dial, or voice), or a saved or recent place (Home, Work…); then **Train**, **Bus** or **Any**. From wherever

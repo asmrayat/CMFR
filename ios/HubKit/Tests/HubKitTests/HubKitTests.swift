@@ -281,3 +281,26 @@ import HubKit
     #expect(t.tiles.map { $0.rect.x + $0.rect.side }.max()! >= s && t.tiles.map { $0.rect.y + $0.rect.side }.max()! >= s)
     #expect(t.tiles.allSatisfy { $0.rect.x < s && $0.rect.y < s && $0.rect.x + $0.rect.side > 0 && $0.rect.y + $0.rect.side > 0 })
 }
+
+@Test func askAI() throws {
+    #expect(AskProto.parse(Data("QTell me about iPhone 17".utf8)) == .question("Tell me about iPhone 17"))
+    #expect(AskProto.parse(Data("N".utf8)) == .new && AskProto.parse(Data("R".utf8)) == .ready)
+    let long = String(repeating: "The iPhone 17 has a bigger screen. ", count: 12)
+    let msgs = AskProto.answer(long)
+    #expect(msgs.last == Data("D".utf8) && msgs.dropLast().allSatisfy { $0.count <= 122 && $0.first == UInt8(ascii: "T") })
+    #expect(msgs.dropLast().map { $0.dropFirst(2) }.reduce(Data(), +) == Data(long.utf8))
+    // the watch gets a plain paragraph
+    #expect(AskAI.tidy("**iPhone 17** is out.\n\n- 6.3-inch screen\n- A19 chip [1]\nSee [Apple](https://apple.com)")
+            == "iPhone 17 is out. 6.3-inch screen. A19 chip. See Apple.")
+    #expect(AskAI.tidy(String(repeating: "Word word word. ", count: 80), max: 100).hasSuffix("."))
+    // each provider's answer
+    let gemini = #"{"candidates":[{"content":{"parts":[{"text":"thinking","thought":true},{"text":"Yes, "},{"text":"it is."}]}}]}"#
+    #expect(try AskAI.text(.gemini, from: Data(gemini.utf8)) == "Yes, it is.")
+    let openai = #"{"output":[{"type":"web_search_call"},{"type":"message","content":[{"type":"output_text","text":"Sunny, 12°C."}]}]}"#
+    #expect(try AskAI.text(.openai, from: Data(openai.utf8)) == "Sunny, 12°C.")
+    let claude = #"{"content":[{"type":"server_tool_use"},{"type":"text","text":"Paris."}]}"#
+    #expect(try AskAI.text(.claude, from: Data(claude.utf8)) == "Paris.")
+    #expect(throws: AskAI.Failure.self) { try AskAI.text(.openai, from: Data(#"{"error":{"message":"Incorrect API key"}}"#.utf8)) }
+    let r = AskAI.request(.claude, key: "k", model: "m", system: "s", turns: [.init(user: true, "Hi")])
+    #expect(r.url?.host == "api.anthropic.com" && r.value(forHTTPHeaderField: "x-api-key") == "k")
+}
