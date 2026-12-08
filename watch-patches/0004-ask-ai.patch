@@ -1,9 +1,9 @@
 diff --git a/hosts/askaihost.py b/hosts/askaihost.py
 new file mode 100644
-index 0000000..a7d1e45
+index 0000000..38381f1
 --- /dev/null
 +++ b/hosts/askaihost.py
-@@ -0,0 +1,51 @@
+@@ -0,0 +1,55 @@
 +"""Stand-in for CMF Map's Ask AI service (examples/askai/src/proto.rs has the protocol): voice typing that always
 +hears the same question, and a made-up short answer sent in pieces, for the simulator.
 +
@@ -35,6 +35,7 @@ index 0000000..a7d1e45
 +    ap = argparse.ArgumentParser()
 +    ap.add_argument("--sim", type=int, required=True)
 +    ap.add_argument("--name", default="Gemini")
++    ap.add_argument("--drop-first", action="store_true", help="ignore the first question (the watch asks again)")
 +    a = ap.parse_args()
 +    async with SimChannel(a.sim) as ch:
 +        await send_when_open(ch, b"A" + a.name.encode())
@@ -47,6 +48,9 @@ index 0000000..a7d1e45
 +            elif m == b"~0":
 +                await ch.send(b"~\x01" + HEARD.encode())
 +            elif m[:1] == b"Q":
++                if a.drop_first:
++                    a.drop_first = False
++                    continue
 +                await ch.send(b"W")
 +                await asyncio.sleep(1.5)
 +                for k, p in enumerate(pieces(ANSWER)):
@@ -56,14 +60,14 @@ index 0000000..a7d1e45
 +
 +asyncio.run(main())
 diff --git a/scripts/apps.tsv b/scripts/apps.tsv
-index 420e429..82bbd83 100644
+index 420e429..e0237c8 100644
 --- a/scripts/apps.tsv
 +++ b/scripts/apps.tsv
 @@ -14,3 +14,4 @@ spplayer	9	Spotify
  ytmusic	14	YouTube Music
  recorder	6	Recorder
  transit	6	Transit
-+askai	1	Ask AI
++askai	2	Ask AI
 diff --git a/sdk/Cargo.lock b/sdk/Cargo.lock
 index 6354b62..710c1d5 100644
 --- a/sdk/Cargo.lock
@@ -133,19 +137,20 @@ index 0000000..d60b030
 +</svg>
 diff --git a/sdk/examples/askai/src/app.rs b/sdk/examples/askai/src/app.rs
 new file mode 100644
-index 0000000..054930c
+index 0000000..6d6d82c
 --- /dev/null
 +++ b/sdk/examples/askai/src/app.rs
-@@ -0,0 +1,377 @@
-+//! The screens: Home (the mic, the AI that answers), listening (cmf_wp2_ui::dictate's own screen), the answer (the
-+//! question above it, the crown scrolls it, the mic under it for a follow-up).
+@@ -0,0 +1,510 @@
++//! The screens: Home (the mic, the AI that answers), listening (push to talk: hold the mic and speak, let go to ask;
++//! a quick tap listens till the mic is tapped again), the answer (the question above it, the crown scrolls it, the
++//! mic under it for a follow-up). ✕ drops whatever is going on and starts a new conversation.
 +
 +use crate::proto::{Got, Model, State};
-+use cmf_wp2_app::{Api, BUTTON, CROWN, MESSAGE, MSG_MAX, PAUSE, RESUME, TOUCH_DOWN};
++use cmf_wp2_app::{Api, BUTTON, CROWN, MESSAGE, MSG_MAX, PAUSE, RESUME, TOUCH_DOWN, TOUCH_UP};
 +use cmf_wp2_ui::ask::Ask;
 +use cmf_wp2_ui::color::{rgb565, Rgb, BLACK};
-+use cmf_wp2_ui::dictate::{mic_icon, Dictate, Out};
-+use cmf_wp2_ui::draw::{arc, disc, ring};
++use cmf_wp2_ui::dictate::{mic_icon, Dictate, Out, Phase};
++use cmf_wp2_ui::draw::{arc, disc, line, ring};
 +use cmf_wp2_ui::font;
 +use cmf_wp2_ui::haptic::{self, Motor};
 +use cmf_wp2_ui::{Surface, C};
@@ -162,8 +167,9 @@ index 0000000..054930c
 +const VIOLET: Rgb = Rgb(0x9B, 0x5C, 0xF6);
 +const HALO: Rgb = Rgb(0x2A, 0x1F, 0x4A);
 +const DIM: Rgb = Rgb(0x26, 0x26, 0x2A);
++const CARD: Rgb = Rgb(0x2C, 0x2C, 0x30);
 +
-+/// Home's mic: centre y, radius.
++/// Home's mic, and the listening screen's: centre y, radius.
 +const HOME_MIC: (i32, i32) = (226, 74);
 +/// The answer: its text's left, width, top and bottom; a line's height.
 +const TEXT_X: i32 = C - 172;
@@ -171,12 +177,22 @@ index 0000000..054930c
 +const TEXT_Y: i32 = 116;
 +const TEXT_END: i32 = 372;
 +const LH: i32 = 33;
-+/// The mic under the answer: centre y, radius.
++/// The mic under the answer: centre y, radius; ✕ beside it (centre x, y, radius).
 +const ASK_MIC: (i32, i32) = (414, 30);
++const DROP: (i32, i32, i32) = (C - 92, 402, 24);
++/// ✕ under the listening mic.
++const LISTEN_DROP: (i32, i32, i32) = (C, 404, 28);
 +/// The crown scrolls this far a detent.
 +const STEP: i32 = 2 * LH;
-+/// The spinner turns this often while the AI thinks.
++/// Held this long, the mic is push to talk (let go: ask); a shorter tap listens till the next tap.
++const HOLD_MS: u32 = 350;
++/// The spinner turns (and the listening mic pulses) this often.
 +const SPIN_MS: u32 = 120;
++/// Nothing from the phone this long while it should be thinking: the question again.
++const QUIET_MS: u32 = 12_000;
++const RESENDS: u8 = 3;
++/// No answer this long after the question: say so (tap the mic to ask again).
++const GIVE_UP_MS: u32 = 75_000;
 +/// The screen stays on this long after an answer.
 +const WAKE_MS: u32 = 30_000;
 +
@@ -201,13 +217,19 @@ index 0000000..054930c
 +struct Ui {
 +    api: &'static Api,
 +    screen: Screen,
-+    /// where Back from listening goes
++    /// where ✕ while listening goes
 +    before: Screen,
 +    top: i32,
 +    spin: u16,
 +    spun_at: u32,
 +    motor: Motor,
 +    wake_till: Option<u32>,
++    /// the mic pressed then (push to talk), not let go yet
++    held: Option<u32>,
++    /// the question went then; last heard of the phone since; times sent again
++    asked_at: u32,
++    heard_at: u32,
++    resent: u8,
 +}
 +
 +fn main(api: &'static Api) -> i32 {
@@ -224,20 +246,25 @@ index 0000000..054930c
 +        spun_at: now,
 +        motor: Motor::new(api),
 +        wake_till: None,
++        held: None,
++        asked_at: now,
++        heard_at: now,
++        resent: 0,
 +    };
-+    // a new conversation each time the app opens; then straight to listening, as a voice assistant
++    // a new conversation each time the app opens
 +    let _ = api.send(b"N");
 +    let _ = api.send(b"R");
 +    let mut hello = Ask::new(now, 10);
-+    ui.listen();
++    ui.draw();
 +    let mut msg = [0u8; MSG_MAX];
 +    loop {
 +        let now = api.now();
-+        let thinking = ui.screen == Screen::Answer && model().state == State::Thinking;
-+        let spin = thinking.then(|| SPIN_MS.saturating_sub(now.wrapping_sub(ui.spun_at)));
++        let waiting = ui.screen == Screen::Answer && model().state == State::Thinking;
++        let animated = waiting || ui.screen == Screen::Listening;
++        let spin = animated.then(|| SPIN_MS.saturating_sub(now.wrapping_sub(ui.spun_at)));
++        let quiet = waiting.then(|| QUIET_MS.saturating_sub(now.wrapping_sub(ui.heard_at)).max(1));
 +        let wake = ui.wake_till.map(|t| t.wrapping_sub(now).min(WAKE_MS));
-+        let w = [ui.motor.wait(), hello.wait(now), spin, wake].into_iter().flatten().min().unwrap_or(u32::MAX);
-+        api.swipe_back(ui.screen == Screen::Listening);
++        let w = [ui.motor.wait(), hello.wait(now), spin, quiet, wake].into_iter().flatten().min().unwrap_or(u32::MAX);
 +        let e = api.event(dict().wait_ms(w));
 +        ui.motor.update();
 +        let now = api.now();
@@ -248,7 +275,10 @@ index 0000000..054930c
 +        if hello.due(now) {
 +            let _ = api.send(b"R");
 +        }
-+        if thinking && now.wrapping_sub(ui.spun_at) >= SPIN_MS {
++        if waiting {
++            ui.keep_asking(now);
++        }
++        if animated && now.wrapping_sub(ui.spun_at) >= SPIN_MS {
 +            ui.spun_at = now;
 +            ui.spin = ui.spin.wrapping_add(4096);
 +            ui.draw();
@@ -271,13 +301,17 @@ index 0000000..054930c
 +                    let got = model().apply(m);
 +                    if got != Got::None {
 +                        hello.answered();
++                        ui.heard_at = now;
 +                    }
 +                    match got {
 +                        Got::Done => {
 +                            ui.motor.play(haptic::DONE);
 +                            ui.wake_till = Some(now.wrapping_add(WAKE_MS));
 +                        }
-+                        Got::Failed => ui.motor.play(haptic::DOUBLE),
++                        Got::Failed => {
++                            ui.motor.play(haptic::DOUBLE);
++                            ui.wake_till = Some(now.wrapping_add(WAKE_MS));
++                        }
 +                        _ => {}
 +                    }
 +                    redraw |= got != Got::None && ui.screen != Screen::Listening;
@@ -287,6 +321,14 @@ index 0000000..054930c
 +                }
 +            }
 +            TOUCH_DOWN => ui.tap(e.x as i32, e.y as i32),
++            // push to talk: held, the finger lifting asks (its place doesn't matter: TOUCH_UP's x, y aren't reliable)
++            TOUCH_UP => {
++                if let Some(t) = ui.held.take() {
++                    if ui.screen == Screen::Listening && dict().phase == Phase::Listening && now.wrapping_sub(t) >= HOLD_MS {
++                        ui.done_talking();
++                    }
++                }
++            }
 +            CROWN if ui.screen == Screen::Answer => {
 +                if ui.scroll(i32::from(e.delta).signum()) {
 +                    ui.motor.play(haptic::TICK);
@@ -299,7 +341,7 @@ index 0000000..054930c
 +                    let o = dict().cancel(api);
 +                    ui.voice(o);
 +                } else {
-+                    if model().state == State::Thinking || model().state == State::Answering {
++                    if matches!(model().state, State::Thinking | State::Answering) {
 +                        let _ = api.send(b"S");
 +                    }
 +                    api.keep_screen_on(false);
@@ -309,6 +351,7 @@ index 0000000..054930c
 +            }
 +            PAUSE => {
 +                ui.motor.off();
++                ui.held = None;
 +                if dict().active() {
 +                    let o = dict().cancel(api);
 +                    ui.voice(o);
@@ -333,8 +376,42 @@ index 0000000..054930c
 +            self.before = self.screen;
 +        }
 +        self.screen = Screen::Listening;
++        self.held = Some(self.api.now());
 +        dict().start(self.api, false);
++        self.motor.play(haptic::TICK);
 +        self.draw();
++    }
++
++    /// Done talking: the phone writes down the last words, then the question goes.
++    fn done_talking(&mut self) {
++        // the mic's own place: Dictate ends listening there
++        let o = dict().tap(self.api, C, 176);
++        self.voice(o);
++        self.draw();
++    }
++
++    /// The question (again): to the phone, the answer screen waiting for it.
++    fn send_question(&mut self) {
++        let q = model().question();
++        let mut out = [0u8; 125];
++        out[0] = b'Q';
++        let n = q.len().min(out.len() - 1);
++        out[1..1 + n].copy_from_slice(&q.as_bytes()[..n]);
++        let _ = self.api.send(&out[..1 + n]);
++    }
++
++    /// While the AI thinks: the phone quiet too long, the question again (a phone woken late, a message lost);
++    /// no answer at all for long, say so.
++    fn keep_asking(&mut self, now: u32) {
++        if now.wrapping_sub(self.asked_at) >= GIVE_UP_MS {
++            model().fail("No answer came. Tap the mic to ask again.");
++            self.motor.play(haptic::DOUBLE);
++            self.draw();
++        } else if now.wrapping_sub(self.heard_at) >= QUIET_MS && self.resent < RESENDS {
++            self.resent += 1;
++            self.heard_at = now;
++            self.send_question();
++        }
 +    }
 +
 +    /// What voice typing did: the words become the question.
@@ -343,23 +420,24 @@ index 0000000..054930c
 +            Out::None => {}
 +            Out::Redraw => self.draw(),
 +            Out::Cancel => {
++                self.held = None;
 +                self.screen = self.before;
 +                self.draw();
 +            }
 +            Out::Done => {
++                self.held = None;
 +                let q = dict().text().trim();
 +                if q.is_empty() {
 +                    self.screen = self.before;
 +                } else {
-+                    let mut out = [0u8; 125];
-+                    out[0] = b'Q';
-+                    let mut n = q.len().min(out.len() - 1);
++                    let mut n = q.len().min(124);
 +                    while !q.is_char_boundary(n) {
 +                        n -= 1;
 +                    }
-+                    out[1..1 + n].copy_from_slice(&q.as_bytes()[..n]);
-+                    let _ = self.api.send(&out[..1 + n]);
 +                    model().ask(&q[..n]);
++                    self.send_question();
++                    let now = self.api.now();
++                    (self.asked_at, self.heard_at, self.resent) = (now, now, 0);
 +                    self.top = 0;
 +                    self.screen = Screen::Answer;
 +                    // looking at the watch while it thinks
@@ -371,26 +449,50 @@ index 0000000..054930c
 +        }
 +    }
 +
++    /// ✕: whatever is going on dropped, a new conversation, Home.
++    fn drop_all(&mut self) {
++        if dict().active() {
++            dict().cancel(self.api);
++        }
++        let _ = self.api.send(b"S");
++        let _ = self.api.send(b"N");
++        model().clear();
++        self.held = None;
++        self.top = 0;
++        self.screen = Screen::Home;
++        self.api.keep_screen_on(false);
++        self.wake_till = None;
++        self.motor.play(haptic::TICK);
++        self.draw();
++    }
++
 +    fn tap(&mut self, x: i32, y: i32) {
-+        let near = |(cy, r): (i32, i32)| (x - C).pow(2) + (y - cy).pow(2) <= (r + 14).pow(2);
++        let near = |cx: i32, cy: i32, r: i32| (x - cx).pow(2) + (y - cy).pow(2) <= (r + 14).pow(2);
 +        match self.screen {
 +            Screen::Listening => {
-+                let o = dict().tap(self.api, x, y);
-+                self.voice(o);
++                if near(LISTEN_DROP.0, LISTEN_DROP.1, LISTEN_DROP.2) {
++                    self.drop_all();
++                } else if near(C, HOME_MIC.0, HOME_MIC.1) && dict().phase == Phase::Listening {
++                    // listening after a quick tap: the mic again asks
++                    self.done_talking();
++                } else if dict().phase == Phase::Failed {
++                    let o = dict().tap(self.api, x, y);
++                    self.voice(o);
++                }
 +            }
-+            Screen::Home if near(HOME_MIC) => {
-+                self.motor.play(haptic::TICK);
-+                self.listen();
-+            }
-+            Screen::Answer if near(ASK_MIC) && model().state != State::Thinking => {
-+                self.motor.play(haptic::TICK);
-+                self.listen();
++            Screen::Home if near(C, HOME_MIC.0, HOME_MIC.1) => self.listen(),
++            Screen::Answer => {
++                if near(DROP.0, DROP.1, DROP.2) {
++                    self.drop_all();
++                } else if near(C, ASK_MIC.0, ASK_MIC.1) && model().state != State::Thinking {
++                    self.listen();
++                }
 +            }
 +            _ => {}
 +        }
 +    }
 +
-+    /// The answer's lines and how far they can scroll.
++    /// How far the answer can scroll.
 +    fn longest(&self) -> i32 {
 +        let n = font::lines(model().answer(), TEXT_W).count() as i32;
 +        (n * LH - (TEXT_END - TEXT_Y)).max(0)
@@ -405,31 +507,39 @@ index 0000000..054930c
 +
 +    fn draw(&mut self) {
 +        let mut s = self.api;
++        s.rect(0, 0, 466, 466, 0);
 +        match self.screen {
-+            Screen::Listening => dict().draw(&mut s),
-+            Screen::Home => {
-+                s.rect(0, 0, 466, 466, 0);
-+                self.draw_home(&mut s);
-+            }
-+            Screen::Answer => {
-+                s.rect(0, 0, 466, 466, 0);
-+                self.draw_answer(&mut s);
-+            }
++            Screen::Listening => self.draw_listening(&mut s),
++            Screen::Home => self.draw_home(&mut s),
++            Screen::Answer => self.draw_answer(&mut s),
 +        }
 +        self.api.show();
++    }
++
++    /// The mic in a glow, blue into violet; `pulse` 0 … 3 rings round it.
++    fn big_mic(s: &mut impl Surface, red: bool, pulse: i32) {
++        let (cy, r) = HOME_MIC;
++        let (a, b) = if red { (Rgb(0xE5, 0x1A, 0x22), Rgb(0xFF, 0x45, 0x5A)) } else { (VIOLET, BLUE) };
++        disc(s, C, cy, r + 22, HALO, BLACK);
++        ring(s, C, cy, r + 8 + pulse * 4, r + 12 + pulse * 4, Rgb(0x55, 0x40, 0x99), HALO);
++        disc(s, C, cy, r, a, HALO);
++        disc(s, C - 6, cy - 6, r - 10, b, a);
++        mic_icon(s, C, cy, WHITE, 3);
++    }
++
++    fn x_button(s: &mut impl Surface, (x, y, r): (i32, i32, i32)) {
++        disc(s, x, y, r, CARD, BLACK);
++        let k = r / 3;
++        let ink = Rgb(0xFF, 0xFF, 0xFF);
++        line(s, x - k, y - k, x + k, y + k, 3, ink, CARD);
++        line(s, x - k, y + k, x + k, y - k, 3, ink, CARD);
 +    }
 +
 +    fn draw_home(&self, s: &mut impl Surface) {
 +        let m = model();
 +        cmf_wp2_ui::logo::title(s, 40, "Ask AI", BLUE);
-+        let (cy, r) = HOME_MIC;
-+        // the mic in a glow, blue into violet
-+        disc(s, C, cy, r + 22, HALO, BLACK);
-+        ring(s, C, cy, r + 8, r + 12, Rgb(0x45, 0x34, 0x80), HALO);
-+        disc(s, C, cy, r, VIOLET, HALO);
-+        disc(s, C - 6, cy - 6, r - 10, BLUE, VIOLET);
-+        mic_icon(s, C, cy, WHITE, 3);
-+        font::centre(s, C, 330, "Tap and ask anything", WHITE);
++        Self::big_mic(s, false, 0);
++        font::centre(s, C, 330, "Hold to talk", WHITE);
 +        let sub = if !m.hello {
 +            "Connecting to your phone\u{2026}"
 +        } else if m.name().is_empty() {
@@ -441,9 +551,36 @@ index 0000000..054930c
 +        font::fitted(s, C - w / 2, 364, sub, 300, GREY);
 +    }
 +
++    fn draw_listening(&self, s: &mut impl Surface) {
++        let d = dict();
++        let (title, hint) = match d.phase {
++            Phase::Listening if self.held.is_some() => ("Listening", "Let go to ask"),
++            Phase::Listening => ("Listening", "Tap the mic when done"),
++            Phase::Waiting => ("Got it", ""),
++            _ => ("Voice typing", "Tap to go back"),
++        };
++        font::centre(s, C, 40, title, SOFT);
++        let pulse = if d.phase == Phase::Listening { i32::from(self.spin / 16384) % 4 } else { 0 };
++        Self::big_mic(s, d.phase == Phase::Listening, pulse);
++        // what is heard so far (or what went wrong)
++        let mut l = [""; 2];
++        let n = font::wrap(d.text(), 320, &mut l);
++        let c = if d.phase == Phase::Failed { RED } else { WHITE };
++        for (k, t) in l[..n].iter().enumerate() {
++            let w = font::width(t).min(320);
++            font::fitted(s, C - w / 2, 322 + k as i32 * 28, t, 320, c);
++        }
++        if n == 0 && !hint.is_empty() {
++            font::centre(s, C, 330, hint, GREY);
++        }
++        if d.phase != Phase::Failed {
++            Self::x_button(s, LISTEN_DROP);
++        }
++    }
++
 +    fn draw_answer(&self, s: &mut impl Surface) {
 +        let m = model();
-+        // the question, two lines at most, quoted
++        // the question, two lines at most
 +        let mut q = [""; 2];
 +        let n = font::wrap(m.question(), 300, &mut q);
 +        for (k, l) in q[..n].iter().enumerate() {
@@ -465,9 +602,9 @@ index 0000000..054930c
 +                }
 +                let txt = core::str::from_utf8(&t[..base.len() + dots]).unwrap_or("");
 +                font::draw(s, C - font::width("Thinking...") / 2, 214, txt, WHITE);
-+                let by = if m.name().is_empty() { "" } else { m.name() };
-+                let w = font::width(by).min(260);
-+                font::fitted(s, C - w / 2, 248, by, 260, GREY);
++                let w = font::width(m.name()).min(260);
++                font::fitted(s, C - w / 2, 248, m.name(), 260, GREY);
++                Self::x_button(s, (C, 404, 28));
 +            }
 +            State::Failed => {
 +                let mut l = [""; 4];
@@ -489,10 +626,9 @@ index 0000000..054930c
 +                        break;
 +                    }
 +                }
-+                // more to scroll: a bar on the right edge
++                // more to scroll: a bar on the right edge (angle 0), going down it
 +                let most = self.longest();
 +                if most > 0 {
-+                    // the right edge is angle 0; the bar goes down it
 +                    const BAR: u16 = (65536 - 6000) as u16;
 +                    arc(s, C, C, 222, 227, BAR, 12000, DIM, None, BLACK);
 +                    let at = (self.top * 9000 / most) as u16;
@@ -505,13 +641,14 @@ index 0000000..054930c
 +        }
 +    }
 +
-+    /// The mic under the answer: ask a follow-up.
++    /// Under the answer: the mic (hold for a follow-up) and ✕ (a new conversation).
 +    fn draw_mic(&self, s: &mut impl Surface) {
 +        let (cy, r) = ASK_MIC;
 +        s.rect(0, TEXT_END + 8, 466, 466 - TEXT_END - 8, 0);
 +        disc(s, C, cy, r, VIOLET, BLACK);
 +        disc(s, C - 3, cy - 3, r - 5, BLUE, VIOLET);
 +        mic_icon(s, C, cy, WHITE, 1);
++        Self::x_button(s, DROP);
 +    }
 +}
 diff --git a/sdk/examples/askai/src/main.rs b/sdk/examples/askai/src/main.rs
@@ -539,10 +676,10 @@ index 0000000..648035a
 +mod app;
 diff --git a/sdk/examples/askai/src/proto.rs b/sdk/examples/askai/src/proto.rs
 new file mode 100644
-index 0000000..ddd2fae
+index 0000000..e5f08a3
 --- /dev/null
 +++ b/sdk/examples/askai/src/proto.rs
-@@ -0,0 +1,164 @@
+@@ -0,0 +1,178 @@
 +//! Ask AI's messages (≤ 128 bytes each; CMF Map's HubKit AskProto is the phone side).
 +//!
 +//! Watch → phone:
@@ -550,6 +687,8 @@ index 0000000..ddd2fae
 +//! - `N` a new conversation (the app opened): the phone forgets the last one.
 +//! - `Q text…` a question (the words heard).
 +//! - `S` stop the answer being made.
++//! - The question again (the same `Q`) when the phone is quiet for a while: the phone keeps on with the one it is
++//!   answering, and says `W` again on each try it makes.
 +//!
 +//! Phone → watch:
 +//! - `A name…` hello: the AI that answers ("" when none is set up in CMF Map yet).
@@ -642,6 +781,18 @@ index 0000000..ddd2fae
 +        self.n_answer = 0;
 +        self.n_error = 0;
 +        self.state = State::Thinking;
++    }
++
++    /// Something went wrong here (no answer in time): said as the phone's errors are.
++    pub fn fail(&mut self, why: &str) {
++        self.n_error = put(&mut self.error, why.as_bytes());
++        self.state = State::Failed;
++    }
++
++    /// ✕: the question and its answer gone.
++    pub fn clear(&mut self) {
++        (self.n_question, self.n_answer, self.n_error) = (0, 0, 0);
++        self.state = State::Idle;
 +    }
 +
 +    pub fn apply(&mut self, m: &[u8]) -> Got {

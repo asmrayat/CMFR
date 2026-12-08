@@ -57,6 +57,14 @@ public enum AskAI {
             case .claude: "claude-haiku-5-5"
             }
         }
+        /// Tried in turn when the model asked for is busy or out of quota (the free tier's limits are per model).
+        public var fallbacks: [String] {
+            switch self {
+            case .gemini: ["gemini-3.5-flash", "gemini-2.5-flash", "gemini-3.5-flash-lite"]
+            case .openai: ["gpt-5.4-nano"]
+            case .claude: []
+            }
+        }
         public var keyPage: URL {
             switch self {
             case .gemini: URL(string: "https://aistudio.google.com/apikey")!
@@ -76,8 +84,10 @@ public enum AskAI {
         let day = DateFormatter()
         day.dateFormat = "EEEE d MMMM yyyy, HH:mm"
         return """
-        You answer questions spoken to a small round smartwatch. The screen fits about 40 words, so:
-        - Give the direct answer first, in 1 to 3 short sentences, 45 words at most.
+        You answer questions spoken to a small round smartwatch. The screen fits about 30 words, so:
+        - Give the direct answer in the first sentence: the fact, the number, the yes or no.
+        - Then at most one more short sentence if it really helps. 30 words in all, at most.
+        - "Tell me about X": what X is, and the one or two facts people most want to know.
         - Plain text only: no markdown, lists, headings, emoji, links or citations.
         - No greeting, no restating the question, no follow-up offers, no disclaimers.
         - For anything that changes (news, products, prices, sport, weather, opening times, people in office), \
@@ -100,7 +110,8 @@ public enum AskAI {
             let m = model.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? model
             r = URLRequest(url: URL(string: "https://generativelanguage.googleapis.com/v1beta/models/\(m):generateContent")!)
             r.setValue(key, forHTTPHeaderField: "x-goog-api-key")
-            var config: [String: Any] = ["maxOutputTokens": 2048]
+            // room for the thinking as well as the answer (an answer cut off by the thinking comes back empty)
+            var config: [String: Any] = ["maxOutputTokens": 8192]
             if extras { config["thinkingConfig"] = ["thinkingLevel": "low"] }
             let contents: [[String: Any]] = turns.map { t -> [String: Any] in
                 ["role": t.user ? "user" : "model", "parts": [["text": t.text]]]
@@ -111,7 +122,7 @@ public enum AskAI {
             r = URLRequest(url: URL(string: "https://api.openai.com/v1/responses")!)
             r.setValue("Bearer \(key)", forHTTPHeaderField: "Authorization")
             let input: [[String: Any]] = turns.map { t -> [String: Any] in ["role": t.user ? "user" : "assistant", "content": t.text] }
-            body = ["model": model, "instructions": system, "max_output_tokens": 2048, "input": input]
+            body = ["model": model, "instructions": system, "max_output_tokens": 8192, "input": input]
             if extras {
                 body["tools"] = [["type": "web_search"]]
                 body["reasoning"] = ["effort": "low"]
