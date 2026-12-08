@@ -6,6 +6,8 @@ name: Build CMF Map
 #   2. test:  the protocol tests (HubKit, WireKit)
 #   3. ios:   the unsigned CMFMap.ipa with those apps and that loader inside
 # Sideload the IPA with AltStore, SideStore or Sideloadly. Runs on every push to main, or by hand with a release tag.
+# Each push to main is also published for AltStore: a release build-<run> with the IPA and source.json, so AltStore
+# (with https://github.com/<owner>/<repo>/releases/latest/download/source.json added once) offers it as an update.
 on:
   push:
     branches: [main]
@@ -132,6 +134,7 @@ jobs:
       - name: Build
         env:
           BUILD_NUMBER: ${{ github.run_number }}
+          VERSION: 1.0.${{ github.run_number }}
           # the watch apps and loader from the watch job, not a downloaded release (the loader in its own folder:
           # fetch-apps.sh copies every .wp2app in CMFR_APPS, and a second loader.wp2app breaks the app bundle)
           CMFR_APPS: ${{ github.workspace }}/watch-build
@@ -143,6 +146,22 @@ jobs:
           name: CMFMap-iOS
           path: ios/dist/CMFMap.ipa
           if-no-files-found: error
+      - name: Publish for AltStore
+        if: ${{ github.event_name == 'push' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          NOTES: ${{ github.event.head_commit.message }}
+        run: |
+          TAG="build-${{ github.run_number }}"
+          FIRST_LINE=$(printf '%s\n' "$NOTES" | head -1)
+          python3 ios/altsource.py --ipa ios/dist/CMFMap.ipa --repo "${{ github.repository }}" --tag "$TAG" \
+            --version "1.0.${{ github.run_number }}" --build "${{ github.run_number }}" --notes "$FIRST_LINE" -o source.json
+          gh release create "$TAG" ios/dist/CMFMap.ipa source.json --latest \
+            --title "CMF Map 1.0.${{ github.run_number }}" --notes "$FIRST_LINE"
+          # keep the newest 5 builds
+          gh release list --limit 100 --json tagName --jq '.[].tagName' | grep '^build-' | sort -t- -k2 -n -r \
+            | tail -n +6 | while read -r old; do gh release delete "$old" --yes --cleanup-tag || true; done
+          echo "AltStore source: https://github.com/${{ github.repository }}/releases/latest/download/source.json" >> "$GITHUB_STEP_SUMMARY"
       - name: Release
         if: ${{ inputs.tag != '' }}
         env:

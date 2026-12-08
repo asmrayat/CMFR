@@ -126,7 +126,9 @@ struct HomeView: View {
                     Working(text: w)
                     if let p = setup.progress { ProgressView(value: p) }
                 } else if setup.needsWork(s) {
-                    Button("Set up the watch") { Task { await setup.installAll(watch) } }.primaryButton()
+                    // a new CMF Map brings new watch apps: one tap puts them on the watch
+                    let fresh = setup.loaderState(s) == .missing || BundledApp.all.contains { setup.appState($0, s) == .missing }
+                    Button(fresh ? "Set up the watch" : "Update the watch") { Task { await setup.installAll(watch) } }.primaryButton()
                     Text("Keep the watch on its watch face while it installs.").font(.footnote).foregroundStyle(.secondary)
                 }
                 Status(text: setup.error)

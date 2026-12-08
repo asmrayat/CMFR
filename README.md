@@ -50,3 +50,15 @@ Every push to `main` runs **Build CMF Map** (`.github/workflows/build-ios.yml`):
 GPL-3.0 (see LICENSE). Based on CMFX by InukaAsith. Contains code from FMC Companion (MIT, THIRD_PARTY_FMC_LICENSE)
 and TwinDesk (GPL-3.0). Map data © OpenStreetMap contributors, OpenFreeMap.
 Transit: Powered by TfL Open Data (contains OS data © Crown copyright and database rights).
+
+## Updating (the short way)
+
+1. **Mac, once:** `echo "alias cmf='bash ~/Downloads/CMFR/tools/cmf.sh'" >> ~/.zshrc && source ~/.zshrc`
+2. **iPhone, once:** AltStore › Sources › + › `https://github.com/asmrayat/CMFR/releases/latest/download/source.json`
+   (CMF Map then shows under that source; install it from there once so AltStore tracks it).
+3. **Each change:** download the patch, type `cmf` in Terminal. About 10 minutes later AltStore shows
+   **Update** for CMF Map (pull down in My Apps to check); tap it (the Mac's AltServer on the same Wi-Fi does the
+   signing, as for refreshes). Open CMF Map and tap **Update the watch** if it shows.
+
+Each push to main makes a release `build-<n>` with the IPA and the source (the newest 5 are kept); the run's
+artifacts are still there too.
