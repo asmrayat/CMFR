@@ -6,8 +6,9 @@ import Foundation
 /// north (y) of a frame origin, as much as fits the watch's store. The same as cmf-watch-sdk hosts/atlasscene.py.
 public enum AtlasScene {
     /// The watch's store (scene.rs CAP), less a margin.
-    /// CMF Map: the watch's Maps keeps 29 KiB for a scene (1 KB went to drawing buildings; atlas main.rs SCENE_CAP)
-    public static let cap = 29 * 1024 - 512
+    /// CMF Map: the watch's Maps keeps 28 KiB for a scene (2 KB went to drawing buildings and the Map and Satellite
+    /// pictures; atlas main.rs SCENE_CAP)
+    public static let cap = 28 * 1024 - 512
     public static let zoom = 14
     static let maxRing = 512
 

@@ -541,7 +541,9 @@ import UIKit
     private var authWaiters: [CheckedContinuation<Void, Never>] = []
 
     /// Where the phone is now: asks for location access the first time, then one fix (10 s at most).
-    func here() async -> CLLocation? {
+    /// `fresh`: a fix this recent will do (CMF Map: Maps takes one up to two minutes old, so the map comes at once,
+    /// and asks for a new one for next time); `wait`: seconds to wait for a new fix before the last one known.
+    func here(fresh: TimeInterval = 20, wait: Double = 10) async -> CLLocation? {
         // the watch's GPS in use: no need for the phone's (or its permission)
         if usingWatch, let w = watchFix { return w }
         if manager.authorizationStatus == .notDetermined {
@@ -555,7 +557,11 @@ import UIKit
         // on screen, for "Always" (iOS shows its upgrade prompt; Settings changes it after that)
         Self.askAlways(manager)
         if let l = phoneOrWatch, -l.timestamp.timeIntervalSinceNow < 20, l.horizontalAccuracy < 100 { return l }
-        Task { try? await Task.sleep(for: .seconds(10)); self.fix(nil) }
+        if let l = phoneOrWatch, -l.timestamp.timeIntervalSinceNow < fresh, l.horizontalAccuracy < 300 {
+            if !usingWatch { manager.requestLocation() }
+            return l
+        }
+        Task { try? await Task.sleep(for: .seconds(wait)); self.fix(nil) }
         let l: CLLocation? = await withCheckedContinuation { (c: CheckedContinuation<CLLocation?, Never>) in
             fixWaiters.append(c)
             manager.requestLocation()

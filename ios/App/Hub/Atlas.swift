@@ -55,6 +55,11 @@ import WireKit
             Task { try? await Hub.shared.send(Self.app, AtlasProto.hello) }
         case .home(let id, let round, let wide, let far):
             picture(id) { await self.homeMap(round: round.map { (Double($0.x), Double($0.y)) }, id: id, wide: wide, far: far) }
+        case .picture(let id, let round, let layer, let k):
+            (watchLayer, watchK) = (layer, k)
+            picture(id) { await self.pictureMap(round: round.map { (Double($0.x), Double($0.y)) }, layer: layer, k: k, id: id) }
+        case .layer(let l):
+            watchLayer = l
         case .search(let id, let q):
             if let c = Self.category(of: q) { return find(id) { await self.kind(c, near: $0) } }
             find(id, town: q) { await self.places(q, near: $0) }
@@ -133,7 +138,7 @@ import WireKit
         gen += 1
         let g = gen
         Task {
-            guard let here = await nav.here() else { return fail(nav.locationProblem) }
+            guard let here = await nav.here(fresh: 120, wait: 4) else { return fail(nav.locationProblem) }
             let near = focus ?? here.coordinate
             // a town of that name far away too (Matara from Colombo): its own group after the places round us
             async let far = q == nil ? nil : self.town(q!, from: near)
@@ -163,7 +168,7 @@ import WireKit
                     let pts = results.prefix(n).map { xy($0.coord) }
                     let centre = ((pts.map(\.0).min()! + pts.map(\.0).max()!) / 2, (pts.map(\.1).min()! + pts.map(\.1).max()!) / 2)
                     focus = latLon(centre)
-                    picture(id) { await self.scene(round: centre, me: self.xy(here.coordinate)) }
+                    picture(id) { await self.focusMap(round: centre, me: self.xy(here.coordinate), first: pts.first) }
                     return
                 }
             }
@@ -187,7 +192,7 @@ import WireKit
             let centre = pts.isEmpty ? (0.0, 0.0)
                 : ((pts.map(\.0).min()! + pts.map(\.0).max()!) / 2, (pts.map(\.1).min()! + pts.map(\.1).max()!) / 2)
             focus = latLon(centre)
-            picture(id) { await self.scene(round: centre, me: self.xy(here.coordinate)) }
+            picture(id) { await self.focusMap(round: centre, me: self.xy(here.coordinate), first: pts.first) }
         }
     }
 
@@ -231,7 +236,7 @@ import WireKit
     private func focusGroup(of idx: Int, id: UInt8) async {
         currentID = id
         gen += 1
-        guard nearCount > 0, idx < results.count, let here = await nav.here() else { return }
+        guard nearCount > 0, idx < results.count, let here = await nav.here(fresh: 120, wait: 4) else { return }
         group = idx < nearCount ? 0 : 1
         let members = group == 0 ? Array(results.prefix(nearCount)) : Array(results.dropFirst(nearCount))
         frame = group == 0 ? (nearFrame ?? here.coordinate) : results[nearCount].coord
@@ -239,7 +244,7 @@ import WireKit
         let pts = members.map { xy($0.coord) }
         let centre = ((pts.map(\.0).min()! + pts.map(\.0).max()!) / 2, (pts.map(\.1).min()! + pts.map(\.1).max()!) / 2)
         focus = latLon(centre)
-        picture(id) { await self.scene(round: centre, me: self.xy(here.coordinate)) }
+        picture(id) { await self.focusMap(round: centre, me: self.xy(here.coordinate), first: pts.first) }
     }
 
     /// A town or district named `q` more than 20 km from `c` (Apple's addresses within 300 km): the far group's head.
@@ -407,7 +412,7 @@ import WireKit
         currentID = id
         gen += 1
         let g = gen
-        guard let here = await nav.here() else { return fail(nav.locationProblem) }
+        guard let here = await nav.here(fresh: 120, wait: 4) else { return fail(nav.locationProblem) }
         let req = MKLocalSearch.Request()
         req.naturalLanguageQuery = q
         req.resultTypes = .address
@@ -424,7 +429,7 @@ import WireKit
         frame = area.coord
         focus = area.coord
         try? await Hub.shared.send(Self.app, rows(here))
-        picture(id) { await self.scene(round: (0, 0), me: self.xy(here.coordinate)) }
+        picture(id) { await self.focusMap(round: (0, 0), me: self.xy(here.coordinate), first: nil) }
     }
 
     /// A pin on the watch's map (frame metres): a place it tapped (its name), else a dropped pin with the address there.
@@ -455,7 +460,7 @@ import WireKit
         // the pin stays where it was put on the watch
         if name.isEmpty { pin.item = MKMapItem(placemark: MKPlacemark(coordinate: c)); pin.item.name = "Dropped pin" }
         picked = pin
-        let here = await nav.here()
+        let here = await nav.here(fresh: 120, wait: 4)
         let d = here.map { Int($0.distance(from: at)) } ?? 0
         let row = AtlasProto.row(AtlasProto.picked, (name: pin.name, sub: Self.short(pin), dist: d, at: p))
         try? await Hub.shared.send(Self.app, [row] + AtlasProto.info(AtlasProto.picked, [pin.kind, pin.address, pin.phone, pin.more]))
@@ -594,7 +599,7 @@ import WireKit
     /// of the frame the watch has moved to (where it looks: searches go round it).
     /// `wide`: zoomed far out (AtlasScene.wideScene); `far`: farther still (its far kind).
     private func homeMap(round: (Double, Double)?, id: UInt8 = 0, wide: Bool = false, far: Bool = false) async -> [Data]? {
-        guard let here = await nav.here() else {
+        guard let here = await nav.here(fresh: 120, wait: 4) else {
             fail(nav.locationProblem)
             return nil
         }
@@ -669,6 +674,67 @@ import WireKit
         let ring = AtlasScene.tiles(round: centre, r: AtlasScene.radii[0] * 2.2, origin: o)
         Task.detached(priority: .utility) { [tiles] in _ = try? await tiles.features(ring) }
         return msgs
+    }
+
+    // --- CMF Map: the map as a picture (AtlasPicture, MapPictures): OpenStreetMap's map or the satellite view
+
+    /// The layer picked on the watch (0 the drawn map) and the zoom it last asked a picture at.
+    private var watchLayer: UInt8 = 0
+    private var watchK = 128
+    private let pictures = MapPictures()
+    /// Pictures sent lately (16), by layer, frame, centre and size: zoomed or moved back, they come at once.
+    private var madePictures: [String: (data: Data, centre: (Double, Double))] = [:]
+    private var madeOrder: [String] = []
+
+    /// A picture round us (`round` nil: a new frame here, the search's places sent again in it) or round a point of
+    /// the frame, at the watch's zoom `k`.
+    private func pictureMap(round: (Double, Double)?, layer: UInt8, k: Int, id: UInt8) async -> [Data]? {
+        guard let here = await nav.here(fresh: 120, wait: 4) else {
+            fail(nav.locationProblem)
+            return nil
+        }
+        if round == nil || frame == nil {
+            frame = here.coordinate
+            focus = nil
+            group = 0
+            if !results.isEmpty { try? await Hub.shared.send(Self.app, rows(here)) }
+        } else if let round {
+            focus = latLon(round)
+        }
+        let me = xy(here.coordinate)
+        return await photo(round: round ?? me, me: me, layer: layer, k: k)
+    }
+
+    /// A search's or an area's map: as a picture when the watch shows pictures (round the best match, at the zoom
+    /// it last asked: its pin is where the watch looks first), else drawn.
+    private func focusMap(round centre: (Double, Double), me: (Double, Double), first: (Double, Double)?) async -> [Data]? {
+        guard watchLayer > 0 else { return await scene(round: centre, me: me) }
+        return await photo(round: first ?? centre, me: me, layer: watchLayer, k: watchK)
+    }
+
+    /// The picture of the square round `centre` (frame metres), the watch's panel across at zoom `k`.
+    private func photo(round centre: (Double, Double), me: (Double, Double), layer: UInt8, k: Int) async -> [Data]? {
+        guard let f = frame else { return nil }
+        let id = currentID
+        let r = AtlasPicture.half(k: k)
+        // pictures a few metres apart are the same picture
+        let snap = Double(max(r / 8, 1))
+        let key = String(format: "%d,%.5f,%.5f,%d,%d,%d", layer, f.latitude, f.longitude,
+                         Int((centre.0 / snap).rounded()), Int((centre.1 / snap).rounded()), r)
+        if let p = madePictures[key] {
+            madeOrder.removeAll { $0 == key }
+            madeOrder.append(key)
+            return AtlasPicture.messages(id: id, data: p.data, me: me, centre: p.centre, r: r, kind: layer)
+        }
+        guard let rgb = await pictures.picture(latLon(centre), r: Double(r), layer: layer) else {
+            fail(layer == 2 ? "No satellite view here" : "No map here")
+            return nil
+        }
+        let data = await Task.detached(priority: .userInitiated) { AtlasPicture.encode(rgb: rgb) }.value
+        madePictures[key] = (data, centre)
+        madeOrder.append(key)
+        while madeOrder.count > 16 { madePictures[madeOrder.removeFirst()] = nil }
+        return AtlasPicture.messages(id: id, data: data, me: me, centre: centre, r: r, kind: layer)
     }
 
     /// The Navigation app's map view: Maps' streets round `centre` (metres east and north of `origin`, the route's

@@ -162,6 +162,11 @@ public enum AtlasProto {
         case addStop(id: UInt8, idx: Int?)
         /// directions: the route's map comes as scene `id`; `alt` the way picked of those `O` listed
         case directions(mode: Int, idx: Int, id: UInt8, alt: Int?), start, stop, again(id: UInt8)
+        /// CMF Map: the map as a picture (AtlasPicture) round where we are (`round` nil: a new frame there) or round
+        /// a frame point, `layer` 1 Apple's map, 2 satellite, at the watch's zoom `k` (px a metre × 256)
+        case picture(id: UInt8, round: (x: Int, y: Int)?, layer: UInt8, k: Int)
+        /// the layer picked on the watch (0 the drawn map): a search's map comes as that
+        case layer(UInt8)
 
         public static func == (a: Ask, b: Ask) -> Bool {
             switch (a, b) {
@@ -177,6 +182,9 @@ public enum AtlasProto {
             case let (.addStop(i, p), .addStop(j, q)): return i == j && p == q
             case let (.directions(m, i, d, a), .directions(n, j, e, b)): return m == n && i == j && d == e && a == b
             case let (.again(i), .again(j)): return i == j
+            case let (.picture(i, r, l, k), .picture(j, s, m, n)):
+                return i == j && r?.x == s?.x && r?.y == s?.y && l == m && k == n
+            case let (.layer(a), .layer(b)): return a == b
             default: return false
             }
         }
@@ -196,6 +204,11 @@ public enum AtlasProto {
             let y = Int(Int16(bitPattern: UInt16(b[5]) | UInt16(b[6]) << 8))
             // the 8th byte: 1 wide (the watch zoomed far out), 2 farther still (its farthest zoom)
             return .home(id: b[1], round: b[2] == 1 ? nil : (x, y), wide: b.count == 8 && b[7] >= 1, far: b.count == 8 && b[7] == 2)
+        case ("M", 10):
+            let x = Int(Int16(bitPattern: UInt16(b[3]) | UInt16(b[4]) << 8))
+            let y = Int(Int16(bitPattern: UInt16(b[5]) | UInt16(b[6]) << 8))
+            return .picture(id: b[1], round: b[2] == 1 ? nil : (x, y), layer: b[7], k: Int(UInt16(b[8]) | UInt16(b[9]) << 8))
+        case ("V", 2): return .layer(b[1])
         case ("Q", 3...): return .search(id: b[1], String(decoding: b.dropFirst(2), as: UTF8.self))
         case ("Z", 3...): return .area(id: b[1], String(decoding: b.dropFirst(2), as: UTF8.self))
         case ("C", 3): return .category(id: b[1], Int(b[2]))

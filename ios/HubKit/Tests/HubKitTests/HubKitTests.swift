@@ -238,3 +238,46 @@ import HubKit
     // between stations: nothing
     #expect(f.fix(lat: 51.5266, lon: -0.0030, accuracy: 30, now: t0) == nil)
 }
+
+@Test func atlasPicture() throws {
+    let side = AtlasPicture.side
+    // left half red, right half blue; a green band across the middle
+    var rgb = [UInt8](repeating: 0, count: side * side * 3)
+    for y in 0..<side {
+        for x in 0..<side {
+            let i = (y * side + x) * 3
+            if (112..<120).contains(y) { rgb[i + 1] = 255 } else if x < side / 2 { rgb[i] = 255 } else { rgb[i + 2] = 255 }
+        }
+    }
+    let data = AtlasPicture.encode(rgb: rgb)
+    #expect(data.count == AtlasPicture.bytes && data.count == 27_840)
+    // as the watch reads it (picture.rs): band, its 16 colours, the row's nibbles
+    func pixel(_ x: Int, _ y: Int) -> UInt16 {
+        let band = y / 8, bandBytes = 32 + 8 * side / 2
+        let at = band * bandBytes + 32 + (y % 8) * side / 2 + x / 2
+        let c = Int(x % 2 == 0 ? data[at] >> 4 : data[at] & 15)
+        let pal = band * bandBytes + 2 * c
+        return UInt16(data[pal]) | UInt16(data[pal + 1]) << 8
+    }
+    #expect(pixel(10, 10) == Rle.rgb565(255, 0, 0))
+    #expect(pixel(200, 230) == Rle.rgb565(0, 0, 255))
+    #expect(pixel(100, 115) == Rle.rgb565(0, 255, 0))
+    let msgs = AtlasPicture.messages(id: 7, data: data, me: (0, 0), centre: (10, -20), r: 466, kind: 2)
+    #expect(msgs[0].count == 15 && msgs[0].first == UInt8(ascii: "S") && msgs[0].last == 2)
+    // every chunk once, the first band's first
+    let seqs = msgs.dropFirst().map { Int($0[2]) | Int($0[3]) << 8 }
+    #expect(seqs.count == (27_840 + AtlasProto.chunk - 1) / AtlasProto.chunk && Set(seqs).count == seqs.count)
+    #expect(seqs.first == 0 && AtlasPicture.order.count == AtlasPicture.bands && Set(AtlasPicture.order).count == AtlasPicture.bands)
+    #expect(AtlasPicture.half(k: 128) == 466 && AtlasPicture.half(k: 512) == 116)
+    #expect(AtlasProto.parse(Data([0x4D, 3, 0, 10, 0, 0xF6, 0xFF, 2, 0, 2])) == .picture(id: 3, round: (10, -10), layer: 2, k: 512))
+    #expect(AtlasProto.parse(Data([0x4D, 4, 1, 0, 0, 0, 0, 1, 128, 0])) == .picture(id: 4, round: nil, layer: 1, k: 128))
+    #expect(AtlasProto.parse(Data([0x56, 0])) == .layer(0))
+    // London at the watch's default zoom: ~932 m across, zoom 15 tiles (3 m a px, the picture's 4 m), 2-3 a side
+    let t = AtlasPicture.tiles(lat: 51.4920, lon: -0.1934, r: 466)
+    #expect(t.z == 15 && (4...9).contains(t.tiles.count))
+    // together they cover the picture, and no tile is far off it
+    let s = Double(AtlasPicture.side)
+    #expect(t.tiles.map { $0.rect.x }.min()! <= 0 && t.tiles.map { $0.rect.y }.min()! <= 0)
+    #expect(t.tiles.map { $0.rect.x + $0.rect.side }.max()! >= s && t.tiles.map { $0.rect.y + $0.rect.side }.max()! >= s)
+    #expect(t.tiles.allSatisfy { $0.rect.x < s && $0.rect.y < s && $0.rect.x + $0.rect.side > 0 && $0.rect.y + $0.rect.side > 0 })
+}

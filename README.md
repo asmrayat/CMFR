@@ -2,8 +2,11 @@
 
 The phone half of the **CMF Watch Pro 2**'s map apps, and nothing else: **Maps** (search, places, routes, turn by turn),
 **Navigation** (plan a route on the phone or paste a Google Maps link) and **Offline Maps** (save an area to the
-watch; it works without the phone). The watch draws the maps itself from OpenStreetMap data the phone sends, now
-with **buildings** when you zoom in close.
+watch; it works without the phone). Maps has three layers (the button up left): **Map**, OpenStreetMap's own map
+with every shop and stop; **Sat**, the satellite view with roads and place names (Esri World Imagery); and **2D**,
+drawn by the watch itself from OpenStreetMap data, with **buildings** when you zoom in close. The pictures come in
+coarse first and sharpen; zooming stretches the last one at once while the next is made. One crown turn is one
+zoom step.
 
 **Transit** (London), Citymapper's basic flow on the watch: **From** (where you are, or a saved place or station)
 and **Where to?** on the same keyboard as Navigation (or
@@ -48,7 +51,7 @@ Every push to `main` runs **Build CMF Map** (`.github/workflows/build-ios.yml`):
 ## Licence
 
 GPL-3.0 (see LICENSE). Based on CMFX by InukaAsith. Contains code from FMC Companion (MIT, THIRD_PARTY_FMC_LICENSE)
-and TwinDesk (GPL-3.0). Map data © OpenStreetMap contributors, OpenFreeMap.
+and TwinDesk (GPL-3.0). Map data © OpenStreetMap contributors, OpenFreeMap. Satellite imagery © Esri, Maxar, Earthstar Geographics (Esri World Imagery).
 Transit: Powered by TfL Open Data (contains OS data © Crown copyright and database rights).
 
 ## Updating (the short way)

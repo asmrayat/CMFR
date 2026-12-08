@@ -156,7 +156,7 @@ struct AtlasPage: View {
             VStack(alignment: .leading, spacing: 12) {
                 CardHeader(symbol: "map", color: TDColor.accent,
                            title: a.nav.active ? (a.nav.destination?.name ?? "Navigating") : "Maps on the watch",
-                           detail: "Open Maps on the watch. It works like Google Maps: search or pick a kind of place (food, fuel, hotels …) and the places come as pins with a sheet at the bottom (pull it up for the list); tap a pin for its card, hold the map to drop one; Directions shows car, bike and on foot and the routes to pick from; then Start, turn by turn. Search an area to move the map there. The watch draws the map itself from OpenStreetMap data sent from here (© OpenStreetMap contributors, OpenFreeMap).")
+                           detail: "Open Maps on the watch. It works like Google Maps: search or pick a kind of place (food, fuel, hotels …) and the places come as pins with a sheet at the bottom (pull it up for the list); tap a pin for its card, hold the map to drop one; Directions shows car, bike and on foot and the routes to pick from; then Start, turn by turn. Search an area to move the map there. The button up left picks the layer: Map (OpenStreetMap's own map, every shop and stop), Sat (the satellite view with roads and names) or 2D (the watch draws the map itself from OpenStreetMap data). The crown zooms one step a turn. Map data © OpenStreetMap contributors, OpenFreeMap. Satellite imagery © Esri, Maxar, Earthstar Geographics.")
                 if a.nav.active {
                     Button("Stop", role: .destructive) { a.nav.stop() }.primaryButton()
                 }
