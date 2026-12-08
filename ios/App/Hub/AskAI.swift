@@ -103,10 +103,17 @@ import UIKit
         let req = AskAI.request(p, key: key, model: model(p), system: system, turns: turns, extras: extras)
         let (d, resp) = try await URLSession.shared.data(for: req)
         let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
-        if code == 400, extras { return try await ask(p, key: key, system: system, turns: turns, extras: false) }
+        guard code != 200 else { return try AskAI.text(p, from: d) }
+        // web search or the thinking setting refused (Gemini's free tier has no web-search quota on some models: a
+        // 429 for the search alone): asked again plainly
+        if extras, code == 400 || code == 429 {
+            return try await ask(p, key: key, system: system, turns: turns, extras: false)
+        }
         if code == 401 || code == 403 { throw AskAI.Failure(message: "\(p.name) refused the API key: check it in CMF Map") }
-        if code == 429 { throw AskAI.Failure(message: "\(p.name): too many questions or no credit left, try later") }
-        return try AskAI.text(p, from: d)
+        // the AI's own words for what went wrong
+        var why = "error \(code)"
+        do { _ = try AskAI.text(p, from: d) } catch let f as AskAI.Failure { why = f.message } catch {}
+        throw AskAI.Failure(message: "\(p.name): \(why)")
     }
 
     private func say(_ text: String) {
