@@ -11,7 +11,11 @@ its rotary dial, or voice), or a saved or recent place (Home, Work…); then **T
 you are you get the routes with their line badges, "08:05 from Plaistow" or the live "Next 2 · 6 min", and a "leave
 in N min" countdown (a buzz when it is time). Tap one for it in full: the walk, the line and its way and platform
 ("District · Westbound", "Westbound - Platform 2"), the next trains and where they go, every stop, where to get
-off. The phone's Transit page does the same. Routes and departures come from TfL's Journey Planner and arrivals
+off. **Start** follows it stop by stop: the stop you
+are at large in its line's colour, the one before and after small; a buzz to get on, a stop before getting off and
+at it. It works with no signal in a tunnel: the watch has the stops' times (shared out by the distance between them)
+and its clock, and the phone's position moves them whenever it is sure (above ground, stations' Wi-Fi); the crown
+looks at other stops, and a tap on one says "I'm here". The phone's Transit page does the same. Routes and departures come from TfL's Journey Planner and arrivals
 API (no account needed; an optional free app key). Powered by TfL Open Data.
 
 Built for use with the phone in your pocket: set CMF Map's location to **Always**, and when a map app on the watch

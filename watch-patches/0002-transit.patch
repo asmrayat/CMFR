@@ -1,9 +1,9 @@
 diff --git a/hosts/transithost.py b/hosts/transithost.py
 new file mode 100644
-index 0000000..6c0fb14
+index 0000000..0279346
 --- /dev/null
 +++ b/hosts/transithost.py
-@@ -0,0 +1,114 @@
+@@ -0,0 +1,129 @@
 +"""Stand-in for CMF Map's Transit service (examples/transit/src/model.rs has the protocol): saved places, a search,
 +and made-up London routes timed from now (Plaistow to Earl's Court, as Citymapper shows it), with live departures
 +and a route in full, for the simulator.
@@ -105,6 +105,21 @@ index 0000000..6c0fb14
 +                                  f"\t{'d' if k == 2 else ''}\t{frm}\t{ls}".encode())
 +                for k, r in enumerate(rs):
 +                    await ch.send(f"l{k}\t{','.join(map(str, r[5]))}".encode())
++            elif m[:1] == b"T":
++                # a trip followed: the stops with their times (as the phone works them out), from a minute ago
++                now = datetime.datetime.now()
++                t0 = now.hour * 3600 + now.minute * 60 + now.second - 90
++                stops = [("W", WALK, 0, "Plaistow", "Walk 3 min"),
++                         ("B", DISTRICT, 150, "Plaistow", "Westbound - Platform 2")]
++                at = 150
++                for k, name in enumerate(STOPS):
++                    at += 120
++                    stops.append(("S", DISTRICT, at, name, ""))
++                stops.append(("G", DISTRICT, at + 120, "Earl's Court", ""))
++                stops.append(("A", "30D158", at + 240, "Earl's Court", "Walk 2 min"))
++                await ch.send(f"K{len(stops)}\tEarl's Court".encode())
++                for j, (kd, c, dt, name, note) in enumerate(stops):
++                    await ch.send(f"k{j}\t{kd}{c}\t{(t0 + dt) % 86400}\t{name}\t{note}".encode())
 +            elif m[:1] == b"O":
 +                rs, t = routes(mode)
 +                k = int(m[1:])
@@ -119,14 +134,14 @@ index 0000000..6c0fb14
 +if __name__ == "__main__":
 +    asyncio.run(main())
 diff --git a/scripts/apps.tsv b/scripts/apps.tsv
-index 9331e86..b7d962f 100644
+index 9331e86..6356edb 100644
 --- a/scripts/apps.tsv
 +++ b/scripts/apps.tsv
 @@ -13,3 +13,4 @@ spotify	18	Spotify Control
  spplayer	9	Spotify
  ytmusic	14	YouTube Music
  recorder	6	Recorder
-+transit	4	Transit
++transit	5	Transit
 diff --git a/sdk/Cargo.lock b/sdk/Cargo.lock
 index 2c97727..6354b62 100644
 --- a/sdk/Cargo.lock
@@ -193,10 +208,10 @@ index 0000000..97616c4
 +</svg>
 diff --git a/sdk/examples/transit/src/app.rs b/sdk/examples/transit/src/app.rs
 new file mode 100644
-index 0000000..8523af8
+index 0000000..d67857e
 --- /dev/null
 +++ b/sdk/examples/transit/src/app.rs
-@@ -0,0 +1,867 @@
+@@ -0,0 +1,1125 @@
 +//! The screens, Citymapper's way: where to (search.rs: the keyboard, the dial, voice, saved and recent places),
 +//! train, bus or any, the routes from here, and one route in full (walk, line and platform, the next trains, every
 +//! stop, where to get off).
@@ -242,7 +257,19 @@ index 0000000..8523af8
 +const J_ROWS: usize = 3;
 +/// a route in full: where the lines start and stop, the line's x, the text's x
 +const B_Y: i32 = 96;
-+const B_END: i32 = 436;
++const B_END: i32 = 392;
++/// "Start" under a route in full: its top, height, half width
++const GO_Y: i32 = 396;
++const GO_H: i32 = 44;
++const GO_W: i32 = 84;
++/// the trip followed: previous, current and next boxes (top, height)
++const PREV: (i32, i32) = (92, 62);
++const CUR: (i32, i32) = (164, 104);
++const NEXT: (i32, i32) = (278, 62);
++/// a look at other stops goes back to where you are after this long
++const LOOK_MS: u32 = 8_000;
++/// the screen stays on this long after a buzz
++const WAKE_MS: u32 = 20_000;
 +const LX: i32 = 104;
 +const TX: i32 = 126;
 +/// the title band: a tap there updates
@@ -273,6 +300,8 @@ index 0000000..8523af8
 +    Routes,
 +    /// route i in full
 +    Detail(usize),
++    /// route i followed, stop by stop
++    Track(usize),
 +}
 +
 +/// A short text built without core::fmt.
@@ -333,6 +362,12 @@ index 0000000..8523af8
 +    touched_at: u32,
 +    /// the leave countdown last drawn on a route (for the buzz at 1 minute)
 +    last_leave: i32,
++    /// following a trip: stops looked at from where you are (crown, taps), since when; where you were (for the
++    /// buzzes); the screen held on till
++    look: i32,
++    look_at: u32,
++    was: Option<usize>,
++    wake_till: Option<u32>,
 +}
 +
 +fn main(api: &'static Api) -> i32 {
@@ -355,6 +390,10 @@ index 0000000..8523af8
 +        asked_at: now,
 +        touched_at: now,
 +        last_leave: i32::MAX,
++        look: 0,
++        look_at: now,
++        was: None,
++        wake_till: None,
 +    };
 +    ui.request(b"R");
 +    ui.draw();
@@ -363,8 +402,9 @@ index 0000000..8523af8
 +        let now = api.now();
 +        let typing = ui.screen == Screen::Search && ui.search.screen == Typing::Dial;
 +        let hold = if typing { ui.search.dial.hold_wait(now) } else { ui.search.rep.wait(now) };
-+        let timed = matches!(ui.screen, Screen::Routes | Screen::Detail(_));
-+        let tick = timed.then(|| TICK_MS.saturating_sub(now.wrapping_sub(ui.drawn_at)));
++        let timed = matches!(ui.screen, Screen::Routes | Screen::Detail(_) | Screen::Track(_));
++        let every = if matches!(ui.screen, Screen::Track(_)) { 5_000 } else { TICK_MS };
++        let tick = timed.then(|| every.saturating_sub(now.wrapping_sub(ui.drawn_at)));
 +        let settle = ui.due.map(|t| t.wrapping_sub(now).min(SETTLE_MS));
 +        let suggest = (ui.screen == Screen::Search).then(|| ui.search.suggest_wait(now)).flatten();
 +        let w = [ui.motor.wait(), ui.ask.wait(now), tick, settle, hold, suggest]
@@ -408,8 +448,14 @@ index 0000000..8523af8
 +            if now.wrapping_sub(t) as i32 >= 0 {
 +                ui.draw();
 +            }
-+        } else if timed && now.wrapping_sub(ui.drawn_at) >= TICK_MS {
++        } else if timed && now.wrapping_sub(ui.drawn_at) >= every {
 +            ui.draw();
++        }
++        if let Some(t) = ui.wake_till {
++            if now.wrapping_sub(t) as i32 >= 0 {
++                api.keep_screen_on(false);
++                ui.wake_till = None;
++            }
 +        }
 +        let Some(e) = e else { continue };
 +        let (x, y) = (e.x as i32, e.y as i32);
@@ -437,6 +483,10 @@ index 0000000..8523af8
 +            }
 +            BUTTON => {
 +                ui.motor.play(haptic::TICK);
++                if let Screen::Track(_) = ui.screen {
++                    api.keep_screen_on(false);
++                    let _ = api.send(b"U");
++                }
 +                if !ui.back() {
 +                    ui.motor.off();
 +                    return 0;
@@ -547,11 +597,25 @@ index 0000000..8523af8
 +                _ => self.go(Screen::Search),
 +            },
 +            Screen::Detail(_) => self.go(Screen::Routes),
++            Screen::Track(i) => self.go(Screen::Detail(i)),
 +        }
 +        true
 +    }
 +
 +    fn effect(&mut self, fx: Effect) {
++        if fx == Effect::Trip {
++            // the phone's position: you are at that stop now
++            if let (Some(j), Some(now)) = (model().at_stop.take(), self.day_secs()) {
++                if matches!(self.screen, Screen::Track(_)) {
++                    model().trip.here(j, now);
++                }
++            }
++            return;
++        }
++        if matches!(self.screen, Screen::Track(_)) {
++            // a trip is followed: new routes or lists wait
++            return;
++        }
 +        if fx == Effect::Journeys {
 +            match self.screen {
 +                Screen::Routes => self.top = 0,
@@ -594,6 +658,7 @@ index 0000000..8523af8
 +        let (n, shown, step) = match self.screen {
 +            Screen::Search => return self.search.crown(d.signum() as i32, m),
 +            Screen::Mode(_) => return false,
++            Screen::Track(_) => return self.look_by(d.signum() as i32),
 +            Screen::Routes => (m.n_opts, J_ROWS, 1),
 +            Screen::Detail(_) => (m.got_lines, 5, 2),
 +        };
@@ -654,9 +719,85 @@ index 0000000..8523af8
 +                if y < HEAD {
 +                    self.motor.play(haptic::TICK);
 +                    self.ask_detail(i);
++                } else if (GO_Y - 4..GO_Y + GO_H + 8).contains(&y) && (x - C).abs() < GO_W + 16 {
++                    // follow it: the phone sends its stops, then where you are
++                    self.motor.play(haptic::DOUBLE);
++                    m.trip.n = 0;
++                    m.trip.got = 0;
++                    m.trip.late = 0;
++                    self.was = None;
++                    self.look = 0;
++                    self.go(Screen::Track(i));
++                    self.request(&[b'T', b'0' + i as u8]);
++                    self.draw();
 +                }
 +            }
++            Screen::Track(_) => {
++                let (cy, ch) = CUR;
++                if y < cy {
++                    if self.look_by(-1) {
++                        self.motor.play(haptic::TICK);
++                    }
++                } else if y > cy + ch {
++                    if self.look_by(1) {
++                        self.motor.play(haptic::TICK);
++                    }
++                } else if self.look != 0 {
++                    // the stop looked at: you are there now
++                    if let Some(now) = self.day_secs() {
++                        let t = &mut m.trip;
++                        let j = (t.current(now) as i32 + self.look).clamp(0, t.got as i32 - 1) as usize;
++                        t.here(j, now);
++                        self.was = Some(j);
++                        self.motor.play(haptic::DOUBLE);
++                    }
++                    self.look = 0;
++                }
++                self.draw();
++            }
 +        }
++    }
++
++    /// Look at the stops before or after where you are (back to it after a while).
++    fn look_by(&mut self, d: i32) -> bool {
++        let Some(now) = self.day_secs() else { return false };
++        let t = &model().trip;
++        if t.got == 0 {
++            return false;
++        }
++        let c = t.current(now) as i32;
++        let look = (self.look + d).clamp(-c, t.got as i32 - 1 - c);
++        let moved = look != self.look;
++        self.look = look;
++        self.look_at = self.api.now();
++        moved
++    }
++
++    /// Local time as seconds of the day.
++    fn day_secs(&self) -> Option<i32> {
++        self.api.time().map(|t| t.hour as i32 * 3600 + t.minute as i32 * 60 + t.second as i32)
++    }
++
++    /// Where you are moved on: a buzz to get on, before and at the stop to get off, on arriving (the screen on).
++    fn moved_on(&mut self, cur: usize) {
++        let t = &model().trip;
++        let was = self.was.replace(cur);
++        let Some(was) = was else { return };
++        if cur <= was {
++            return;
++        }
++        let kind = t.stops[cur].kind;
++        let next_off = cur + 1 < t.got && t.stops[cur + 1].kind == b'G';
++        let p = match kind {
++            b'G' => haptic::ALERT,
++            b'A' => haptic::DONE,
++            b'B' => haptic::DOUBLE,
++            _ if next_off => haptic::ALERT,
++            _ => return,
++        };
++        self.motor.play(p);
++        self.api.keep_screen_on(true);
++        self.wake_till = Some(self.api.now().wrapping_add(WAKE_MS));
 +    }
 +
 +    fn tap_search(&mut self, x: i32, y: i32) {
@@ -752,6 +893,7 @@ index 0000000..8523af8
 +            Screen::Mode(p) => draw_mode(&mut s, p),
 +            Screen::Routes => self.draw_routes(&mut s),
 +            Screen::Detail(i) => self.draw_detail(&mut s, i),
++            Screen::Track(_) => self.draw_track(&mut s),
 +        }
 +        self.api.show();
 +        self.due = None;
@@ -864,6 +1006,9 @@ index 0000000..8523af8
 +            wrapped(s, 200, t, GREY);
 +            return;
 +        }
++        // follow it
++        rrect(s, C - GO_W, GO_Y, 2 * GO_W, GO_H, GO_H / 2, Rgb(0x30, 0xD1, 0x58), BLACK);
++        font::centre(s, C, GO_Y + GO_H / 2 - 11, "Start", 0);
 +        let now = self.api.now();
 +        let mut y = B_Y;
 +        for k in self.top..m.got_lines {
@@ -875,6 +1020,134 @@ index 0000000..8523af8
 +            draw_line(s, l, y, h, m.lines_at, now);
 +            y += h;
 +        }
++    }
++}
++
++impl Ui {
++    /// The trip followed, as previous, where you are (large, in its line's colour), next.
++    fn draw_track(&mut self, s: &mut impl Surface) {
++        let m = model();
++        let mut t = Buf::new();
++        t.s("To ").s(if m.trip.to.is_empty() { m.to.get() } else { m.trip.to.get() });
++        header(s, 40, t.get(), WHITE);
++        let Some(now) = self.day_secs() else {
++            wrapped(s, 200, "The watch has no time yet", GREY);
++            return;
++        };
++        let tr = &m.trip;
++        if tr.got == 0 {
++            let st = if m.status.is_empty() { "Getting the stops\u{2026}" } else { m.status.get() };
++            wrapped(s, 200, st, GREY);
++            return;
++        }
++        if self.look != 0 && self.api.now().wrapping_sub(self.look_at) >= LOOK_MS {
++            self.look = 0;
++        }
++        let cur = tr.current(now);
++        self.moved_on(cur);
++        let tr = &model().trip;
++        let show = (cur as i32 + self.look).clamp(0, tr.got as i32 - 1) as usize;
++        let mut sub = Buf::new();
++        let mut sc = GREY;
++        if self.look != 0 {
++            sub.s("Tap it if you are here");
++            sc = AMBER;
++        } else if !m.from.is_empty() {
++            sub.s("From ").s(m.from.get());
++        } else {
++            let end = tr.stops[tr.got - 1].at as i32 + tr.late;
++            sub.s("Arrive ").hm((end.rem_euclid(crate::model::DAY) / 60) as u16);
++        }
++        header(s, 64, sub.get(), sc);
++        if show > 0 {
++            stop_box(s, tr, show - 1, PREV, false, now, cur);
++        }
++        stop_box(s, tr, show, CUR, true, now, cur);
++        if show + 1 < tr.got {
++            stop_box(s, tr, show + 1, NEXT, false, now, cur);
++        }
++        if show + 2 < tr.got {
++            let mut b = Buf::new();
++            b.s("then ").s(tr.stops[show + 2].name.get());
++            header(s, 352, b.get(), GREY);
++        }
++        // how far along, and how late
++        let mut b = Buf::new();
++        b.num(cur as i32 + 1).s(" of ").num(tr.got as i32);
++        if tr.late >= 60 {
++            b.s(" \u{b7} ").num(tr.late / 60).s(" min late");
++        }
++        header(s, 380, b.get(), GREY);
++    }
++}
++
++/// One stop's box: the large one where you are (in its line's colour), small ones before and after.
++fn stop_box(s: &mut impl Surface, tr: &crate::model::Trip, j: usize, (y, h): (i32, i32), big: bool, now: i32, cur: usize) {
++    let st = &tr.stops[j];
++    let (x0, x1) = chord(y, y + h, if big { 12 } else { 40 });
++    let here = big && j == cur;
++    let bg = if here { st.colour } else { CARD };
++    if big && !here {
++        // a stop looked at: its line's colour round it
++        rrect(s, x0, y, x1 - x0, h, 26, st.colour, BLACK);
++        rrect(s, x0 + 5, y + 5, x1 - x0 - 10, h - 10, 22, CARD, st.colour);
++    } else {
++        rrect(s, x0, y, x1 - x0, h, if big { 26 } else { 20 }, bg, BLACK);
++    }
++    let Rgb(r, g, b) = bg;
++    let dark = (r as u32 * 299 + g as u32 * 587 + b as u32 * 114) / 1000 > 160;
++    let (tc, nc) = if dark { (0u16, 0u16) } else { (WHITE, if big { SOFT } else { GREY }) };
++    let w = x1 - x0 - 44;
++    // what to know there
++    let mut note = Buf::new();
++    let since = tr.since(j, now);
++    if here {
++        match st.kind {
++            b'G' => {
++                note.s("Get off here");
++            }
++            b'A' => {
++                note.s("You've arrived");
++            }
++            b'B' => {
++                note.s(if st.note.is_empty() { "Get on here" } else { st.note.get() });
++            }
++            _ if j + 1 < tr.got && tr.stops[j + 1].kind == b'G' => {
++                note.s("Get off at the next stop");
++            }
++            _ if !st.note.is_empty() => {
++                note.s(st.note.get());
++            }
++            _ => {
++                if j + 1 < tr.got {
++                    note.s("Next: ").s(tr.stops[j + 1].name.get());
++                }
++            }
++        }
++    } else if j == cur {
++        note.s("you are here");
++    } else if since < 0 {
++        let mins = (-since + 59) / 60;
++        if j == cur + 1 && st.kind == b'G' {
++            note.s("Get off \u{b7} in ").num(mins).s(" min");
++        } else {
++            note.s("in ").num(mins).s(" min");
++        }
++    } else if !st.note.is_empty() && big {
++        note.s(st.note.get());
++    } else {
++        note.s("passed");
++    }
++    if big {
++        let nw = font::width(st.name.get()).min(w);
++        font::fitted(s, C - nw / 2, y + 24, st.name.get(), w, tc);
++        let ow = font::width(note.get()).min(w);
++        font::fitted(s, C - ow / 2, y + 58, note.get(), w, nc);
++    } else {
++        let nw = font::width(st.name.get()).min(w);
++        font::fitted(s, C - nw / 2, y + 8, st.name.get(), w, tc);
++        let ow = font::width(note.get()).min(w);
++        font::fitted(s, C - ow / 2, y + 33, note.get(), w, nc);
 +    }
 +}
 +
@@ -1091,10 +1364,10 @@ index 0000000..96a6cfd
 +mod search;
 diff --git a/sdk/examples/transit/src/model.rs b/sdk/examples/transit/src/model.rs
 new file mode 100644
-index 0000000..e896f05
+index 0000000..5001322
 --- /dev/null
 +++ b/sdk/examples/transit/src/model.rs
-@@ -0,0 +1,478 @@
+@@ -0,0 +1,614 @@
 +//! Transit's state and its messages (no drawing here, so host tests can run it).
 +//!
 +//! Phone → watch (CMF Map TransitService, HubKit TransitProto). Text fields are split by a tab; a number is ASCII.
@@ -1113,12 +1386,18 @@ index 0000000..e896f05
 +//!   `W` a walk, `H` a ride (its line and way), `T` a note (the platform), `N` a next departure (right: seconds from
 +//!   now), `B` where to get on, `S` a stop on the way, `X` how many stops, `G` where to get off, `A` arrive.
 +//!
++//! - `K<n>\t<to>`: a trip started (route tracked) follows as n stops; `k<j>\t<kind><RRGGBB>\t<at>\t<name>\t<note>`:
++//!   stop j. at: local seconds of the day it is reached, by the timetable. Kinds: `W` walk to it, `B` get on there,
++//!   `S` a stop passed, `G` get off there, `A` arrive.
++//! - `Y<j>`: the phone's position says you are at stop j now (the trip's times move to fit).
++//!
 +//! Kinds: W walk, B bus, T Tube, E Elizabeth line, O Overground, D DLR, R National Rail, M tram, X other.
 +//!
 +//! Watch → phone: `R` (the saved and recent places), `Q<text>` (search), `S<text>` (the best station for the words
 +//! typed so far), `J<i>\t<mode>` (routes to place i of the list shown; i = 8: the station suggested), `V<i>`
 +//! (routes start from place i of the list shown, 8: the station suggested; `V` alone: from where you are),
-+//! `F` (the last routes again), `O<i>` (route i's details, live departures fresh).
++//! `F` (the last routes again), `O<i>` (route i's details, live departures fresh), `T<i>` (start route i: its
++//! trip, followed by the phone's position), `U` (the trip ended).
 +
 +use cmf_wp2_ui::color::Rgb;
 +use cmf_wp2_ui::text::fit;
@@ -1132,6 +1411,8 @@ index 0000000..e896f05
 +pub const LEGS: usize = 6;
 +pub const LIVE: usize = 3;
 +pub const LINES: usize = 64;
++pub const TRIP: usize = 56;
++pub const DAY: i32 = 86_400;
 +/// No time given.
 +pub const NONE: u16 = 0xFFFF;
 +
@@ -1239,6 +1520,63 @@ index 0000000..e896f05
 +    pub n_colours: u8,
 +}
 +
++/// One stop of a trip being followed.
++#[derive(Clone, Copy)]
++pub struct Stop {
++    pub kind: u8,
++    pub colour: Rgb,
++    /// local seconds of the day, by the timetable
++    pub at: u32,
++    pub name: Str<28>,
++    pub note: Str<28>,
++}
++
++impl Stop {
++    const fn new() -> Self {
++        Stop { kind: b'S', colour: Rgb(0x80, 0x80, 0x80), at: 0, name: Str::new(), note: Str::new() }
++    }
++}
++
++/// A trip followed: where you are is worked out on the watch from the timetable and its clock (no signal needed
++/// in a tunnel); the phone's position (`Y`), or a tap, moves it.
++pub struct Trip {
++    pub to: Str<32>,
++    pub stops: [Stop; TRIP],
++    pub n: usize,
++    /// stops that came so far
++    pub got: usize,
++    /// seconds the trip runs late (early: below 0)
++    pub late: i32,
++}
++
++impl Trip {
++    /// Seconds from stop j's (moved) time to `now` (local seconds of the day), the nearest way round midnight.
++    pub fn since(&self, j: usize, now: i32) -> i32 {
++        let mut d = now - (self.stops[j].at as i32 + self.late);
++        d = d.rem_euclid(DAY);
++        if d >= DAY / 2 { d - DAY } else { d }
++    }
++
++    /// Where you are: the last stop whose time has come (the first before the trip starts).
++    pub fn current(&self, now: i32) -> usize {
++        let mut c = 0;
++        for j in 0..self.got {
++            if self.since(j, now) >= 0 {
++                c = j;
++            }
++        }
++        c
++    }
++
++    /// You are at stop j now: the times move to fit.
++    pub fn here(&mut self, j: usize, now: i32) {
++        if j < self.got {
++            self.late = 0;
++            self.late = self.since(j, now);
++        }
++    }
++}
++
 +pub struct Model {
 +    pub places: [Str<32>; PLACES],
 +    pub details: [Str<40>; PLACES],
@@ -1264,6 +1602,9 @@ index 0000000..e896f05
 +    /// lines that came so far
 +    pub got_lines: usize,
 +    pub lines_at: u32,
++    pub trip: Trip,
++    /// `Y`: the stop the phone says you are at (the app applies it with the clock)
++    pub at_stop: Option<usize>,
 +}
 +
 +/// What a message changed.
@@ -1279,6 +1620,8 @@ index 0000000..e896f05
 +    Detail,
 +    /// a station suggested for the words typed
 +    Suggest,
++    /// the trip (its stops, or where you are)
++    Trip,
 +}
 +
 +/// `RRGGBB,RRGGBB…` into `out`: how many.
@@ -1323,6 +1666,15 @@ index 0000000..e896f05
 +    }
 +}
 +
++/// Seconds of the day (0..86400).
++fn secs(f: &[u8]) -> Option<u32> {
++    if f.is_empty() || f.len() > 5 || !f.iter().all(u8::is_ascii_digit) {
++        return None;
++    }
++    let n = f.iter().fold(0u32, |n, &c| n * 10 + (c - b'0') as u32);
++    (n < DAY as u32).then_some(n)
++}
++
 +/// `<kind><RRGGBB><rest>` → (kind, colour, rest)
 +fn kind_colour(f: &[u8]) -> Option<(u8, Rgb, &[u8])> {
 +    if f.len() < 7 {
@@ -1363,6 +1715,8 @@ index 0000000..e896f05
 +            n_lines: 0,
 +            got_lines: 0,
 +            lines_at: 0,
++            trip: Trip { to: Str::new(), stops: [Stop::new(); TRIP], n: 0, got: 0, late: 0 },
++            at_stop: None,
 +        }
 +    }
 +
@@ -1403,6 +1757,37 @@ index 0000000..e896f05
 +                g.detail.set(f.next().unwrap_or(b""));
 +                g.n_colours = colours(f.next().unwrap_or(b""), &mut g.colours);
 +                Effect::Suggest
++            }
++            b'K' => {
++                let Some(n) = f.next().and_then(num) else { return Effect::Nothing };
++                let t = &mut self.trip;
++                t.n = (n as usize).min(TRIP);
++                t.got = 0;
++                t.late = 0;
++                t.to.set(f.next().unwrap_or(b""));
++                Effect::Trip
++            }
++            b'k' => {
++                let Some(j) = f.next().and_then(num) else { return Effect::Nothing };
++                let j = j as usize;
++                let t = &mut self.trip;
++                if j >= t.n {
++                    return Effect::Nothing;
++                }
++                let Some((kind, colour, _)) = f.next().and_then(kind_colour) else { return Effect::Nothing };
++                let st = &mut t.stops[j];
++                st.kind = kind;
++                st.colour = colour;
++                st.at = f.next().and_then(secs).unwrap_or(0);
++                st.name.set(f.next().unwrap_or(b""));
++                st.note.set(f.next().unwrap_or(b""));
++                t.got = t.got.max(j + 1);
++                Effect::Trip
++            }
++            b'Y' => {
++                let Some(j) = num(rest) else { return Effect::Nothing };
++                self.at_stop = Some(j as usize);
++                Effect::Trip
 +            }
 +            b'v' => {
 +                self.from.set(rest);
@@ -1562,6 +1947,30 @@ index 0000000..e896f05
 +        assert_eq!(m.apply(b"d3\tT000000\tx\t", 0), Effect::Nothing);
 +        assert_eq!(m.apply(b"d2\tTzz0000\tx\t", 0), Effect::Nothing);
 +        assert_eq!(m.apply(b"j7\t1", 0), Effect::Nothing);
++    }
++
++    #[test]
++    fn trip() {
++        let mut m = Model::new();
++        assert_eq!(m.apply(b"K3\tEarl's Court", 0), Effect::Trip);
++        m.apply(b"k0\tB00782A\t28800\tPlaistow\tWestbound - Platform 2", 0);
++        m.apply(b"k1\tS00782A\t28920\tWest Ham\t", 0);
++        m.apply(b"k2\tG00782A\t31080\tEarl's Court\tGet off here", 0);
++        let t = &mut m.trip;
++        assert_eq!((t.n, t.got, t.stops[1].at, t.stops[2].note.get()), (3, 3, 28920, "Get off here"));
++        // 08:00 board, 08:02 West Ham, 08:38 Earl's Court
++        assert_eq!(t.current(28_700), 0);
++        assert_eq!(t.current(28_950), 1);
++        assert_eq!(t.current(31_100), 2);
++        // the phone says you are still at Plaistow at 08:03: three minutes late
++        t.here(0, 28_980);
++        assert_eq!((t.late, t.current(29_000), t.current(29_100)), (180, 0, 1));
++        // round midnight
++        t.late = 0;
++        t.stops[0].at = 86_340;
++        assert_eq!(t.since(0, 60), 120);
++        assert_eq!(m.apply(b"Y2", 0), Effect::Trip);
++        assert_eq!(m.at_stop, Some(2));
 +    }
 +
 +    #[test]

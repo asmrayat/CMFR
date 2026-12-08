@@ -192,3 +192,49 @@ import HubKit
     let bus = TransitProto.lines(js[0], departures: [:], tz: london)
     #expect(bus.map(\.style).joined() == "WTHTBXSSGWTA" && bus[3].text == "Stop B, Baker Street" && bus.last?.text == "Arrive Home")
 }
+
+@Test func transitTrip() throws {
+    // a District ride: Plaistow 08:05 → (West Ham, Bromley-by-Bow) → Bow Road 08:11, then a walk
+    let json = #"""
+    {"journeys":[{"startDateTime":"2026-12-08T08:02:00","arrivalDateTime":"2026-12-08T08:15:00","duration":13,"legs":[
+      {"duration":3,"mode":{"id":"walking"},"instruction":{"summary":"Walk to Plaistow Station"},"departurePoint":{"commonName":"15A High Street"},
+       "arrivalPoint":{"commonName":"Plaistow Underground Station","lat":51.5312,"lon":0.0168},"departureTime":"2026-12-08T08:02:00"},
+      {"duration":6,"mode":{"id":"tube"},"instruction":{"summary":"District line to Bow Road","detailed":"District line towards Ealing Broadway"},
+       "departurePoint":{"commonName":"Plaistow Underground Station","naptanId":"940GZZLUPLW","lat":51.5312,"lon":0.0168},
+       "arrivalPoint":{"commonName":"Bow Road Underground Station","lat":51.5269,"lon":-0.0251},
+       "departureTime":"2026-12-08T08:05:00","arrivalTime":"2026-12-08T08:11:00",
+       "routeOptions":[{"name":"District","directions":["Ealing Broadway Underground Station"],"direction":"Inbound","lineIdentifier":{"id":"district"}}],
+       "path":{"stopPoints":[{"id":"940GZZLUWHM","name":"West Ham Underground Station"},{"id":"940GZZLUBBB","name":"Bromley-by-Bow Underground Station"},{"id":"940GZZLUBWR","name":"Bow Road Underground Station"}]}},
+      {"duration":4,"mode":{"id":"walking"},"instruction":{"summary":"Walk to 1 Bow Road"},"departurePoint":{"commonName":"Bow Road Underground Station"},
+       "arrivalPoint":{"commonName":"1 Bow Road, London","lat":51.5272,"lon":-0.0270},"departureTime":"2026-12-08T08:11:00"}]}]}
+    """#
+    let j = Tfl.journeys(Data(json.utf8), to: "Gym")[0]
+    #expect(j.steps[1].stopIds == ["940GZZLUWHM", "940GZZLUBBB", "940GZZLUBWR"] && j.steps[1].fromAt?.lat == 51.5312)
+    let pos = Tfl.positions(Data(#"[{"naptanId":"940GZZLUBBB","lat":51.5248,"lon":-0.0115},{"naptanId":"940GZZLUWHM","lat":51.5285,"lon":0.0056},{"naptanId":"940GZZLUBWR","lat":51.5269,"lon":-0.0251}]"#.utf8))
+    #expect(pos.count == 3 && pos["940GZZLUWHM"]?.lon == 0.0056)
+    let stops = TransitTrip.stops(j, positions: pos, platforms: [1: "Westbound - Platform 2"])
+    #expect(stops.map(\.kind).joined() == "WBSSGWA")
+    #expect(stops[1].name == "Plaistow" && stops[1].note == "Westbound - Platform 2" && stops[0].lat == nil)
+    let london = TimeZone(identifier: "Europe/London")!
+    let at = stops.map { TransitProto.daySeconds($0.at, in: london) }
+    // board 08:05, off 08:11; West Ham ~0.9 km in, Bromley ~2.0 km, Bow Road ~2.9 km: by distance, not evenly
+    #expect(at[1] == 29100 && at[4] == 29460 && at[6] == 29700)
+    #expect(at[2] > 29100 && at[2] < 29280 && at[3] > at[2] && at[3] < at[4])
+    let msgs = TransitProto.trip(stops, to: "Gym", tz: london)
+    #expect(String(decoding: msgs[0], as: UTF8.self) == "K7\tGym" && msgs.count == 8)
+    #expect(String(decoding: msgs[2], as: UTF8.self) == "k1\tB00782A\t29100\tPlaistow\tWestbound - Platform 2")
+    #expect(TransitProto.parse(Data("T1".utf8)) == .track(1) && TransitProto.parse(Data("U".utf8)) == .untrack)
+    #expect(TransitProto.at(3) == Data("Y3".utf8))
+
+    // following it: near Plaistow (on the platform), a vague fix, West Ham, then back near Plaistow (not back)
+    var f = TripFollower(stops: stops)
+    let t0 = Date(timeIntervalSince1970: 0)
+    #expect(f.fix(lat: 51.5313, lon: 0.0169, accuracy: 30, now: t0) == 1)
+    #expect(f.fix(lat: 51.5313, lon: 0.0169, accuracy: 30, now: t0.addingTimeInterval(20)) == nil)
+    #expect(f.fix(lat: 51.5313, lon: 0.0169, accuracy: 30, now: t0.addingTimeInterval(70)) == 1)
+    #expect(f.fix(lat: 51.5285, lon: 0.0056, accuracy: 500, now: t0) == nil)
+    #expect(f.fix(lat: 51.5286, lon: 0.0057, accuracy: 40, now: t0) == 2)
+    #expect(f.fix(lat: 51.5313, lon: 0.0169, accuracy: 30, now: t0.addingTimeInterval(200)) == nil)
+    // between stations: nothing
+    #expect(f.fix(lat: 51.5266, lon: -0.0030, accuracy: 30, now: t0) == nil)
+}

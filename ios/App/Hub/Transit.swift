@@ -126,6 +126,10 @@ struct Found: Identifiable {
             Task { _ = await search(q) }
         case .suggest(let q):
             Task { await suggest(q) }
+        case .track(let i):
+            Task { await track(i) }
+        case .untrack:
+            untrack()
         case .origin(let i):
             let p: SavedPlace? = switch i {
             case nil: nil
@@ -313,6 +317,66 @@ struct Found: Identifiable {
         await send(TransitProto.detail(option: k, detailLines))
     }
 
+    // --- a trip followed on the watch
+
+    /// The trip followed: its stops (the page shows them too).
+    private(set) var trip: [TripStop] = []
+    private var follower: TripFollower?
+    private var locator: TripLocator?
+
+    /// Follow route k: its stops with their times to the watch (it works out where you are from them, with no
+    /// signal), then the phone's position while it is sure of it (above ground, stations' Wi-Fi).
+    func track(_ k: Int) async {
+        guard journeys.indices.contains(k) else {
+            await say("Those routes are old: update them")
+            return
+        }
+        let j = journeys[k]
+        // the stops' positions (for their times by distance, and to know where you are)
+        var pos: [String: (lat: Double, lon: Double)] = [:]
+        let ids = Array(Set(j.steps.filter(\.ride).flatMap(\.stopIds).filter { !$0.isEmpty }))
+        for chunk in stride(from: 0, to: ids.count, by: 20).map({ Array(ids[$0..<min($0 + 20, ids.count)]) }) {
+            if let url = Tfl.stopsURL(chunk, key: appKey), let (d, c) = await get(url), c == 200 {
+                pos.merge(Tfl.positions(d)) { a, _ in a }
+            }
+        }
+        // the first ride's platform, from its live departures
+        var platforms: [Int: String] = [:]
+        if let f = j.firstRide, j.steps[f].kind != "B", let p = departures[k]?.first?.platform, !p.isEmpty {
+            platforms[f] = p
+        }
+        let stops = TransitTrip.stops(j, positions: pos, platforms: platforms)
+        trip = stops
+        follower = TripFollower(stops: stops)
+        await send(TransitProto.trip(stops, to: to ?? stops.last?.name ?? ""))
+        startLocator(until: (j.end ?? .now).addingTimeInterval(20 * 60))
+    }
+
+    /// The trip ended (on the watch): the position isn't needed any more.
+    func untrack() {
+        locator?.stop()
+        locator = nil
+        follower = nil
+    }
+
+    private func startLocator(until end: Date) {
+        locator?.stop()
+        let l = TripLocator { [weak self] loc in self?.fix(loc, end: end) }
+        locator = l
+        l.start()
+    }
+
+    private func fix(_ loc: CLLocation, end: Date) {
+        if Date.now > end {
+            untrack()
+            return
+        }
+        guard var f = follower else { return }
+        let j = f.fix(lat: loc.coordinate.latitude, lon: loc.coordinate.longitude, accuracy: loc.horizontalAccuracy)
+        follower = f
+        if let j { Task { await send([TransitProto.at(j)]) } }
+    }
+
     private func get(_ url: URL) async -> (Data, Int)? {
         var req = URLRequest(url: url)
         req.timeoutInterval = 15
@@ -320,4 +384,36 @@ struct Found: Identifiable {
         guard let (d, r) = try? await URLSession.shared.data(for: req) else { return nil }
         return (d, (r as? HTTPURLResponse)?.statusCode ?? 0)
     }
+}
+
+/// The phone's position while a trip is followed (in the background too: the app keeps location for that).
+@MainActor final class TripLocator: NSObject, CLLocationManagerDelegate {
+    private let manager = CLLocationManager()
+    private let onFix: @MainActor (CLLocation) -> Void
+
+    init(_ onFix: @escaping @MainActor (CLLocation) -> Void) {
+        self.onFix = onFix
+        super.init()
+        manager.delegate = self
+        manager.desiredAccuracy = kCLLocationAccuracyBest
+        manager.distanceFilter = 15
+        manager.activityType = .otherNavigation
+        manager.pausesLocationUpdatesAutomatically = false
+    }
+
+    func start() {
+        manager.allowsBackgroundLocationUpdates = true
+        manager.startUpdatingLocation()
+    }
+
+    func stop() {
+        manager.stopUpdatingLocation()
+        manager.allowsBackgroundLocationUpdates = false
+    }
+
+    nonisolated func locationManager(_ m: CLLocationManager, didUpdateLocations l: [CLLocation]) {
+        Task { @MainActor in for x in l { self.onFix(x) } }
+    }
+
+    nonisolated func locationManager(_ m: CLLocationManager, didFailWithError error: Error) {}
 }
