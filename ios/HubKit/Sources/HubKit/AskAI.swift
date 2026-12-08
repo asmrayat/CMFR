@@ -133,6 +133,7 @@ public enum AskAI {
 
     public struct Failure: Error, Equatable {
         public var message: String
+        public init(message: String) { self.message = message }
     }
 
     /// The answer's text from a response body (its error's message thrown).
