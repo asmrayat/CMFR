@@ -11,7 +11,13 @@ zoom step.
 **Ask AI**: say a question on the watch and read a short answer, made for the small screen (the answer first,
 a few sentences, plain text). CMF Map writes your words down, asks Gemini, ChatGPT or Claude with your own API key
 (kept in the Keychain; set it on the Ask AI page), with web search for anything current, and can read the answer
-aloud on the phone (to AirPods when they're in). A follow-up keeps the conversation; opening the app starts a new one.
+aloud on the phone (to AirPods when they're in). A follow-up keeps the conversation; opening the app starts a new one. Hold the mic to talk, let go to ask; ✕ drops it and
+starts again.
+
+**Widgets and pages**: Transit and Ask AI can sit on the cards left of the watch face (long press the app in Apps ›
+Add widget): Transit shows the best route ("Leave 08:05 · District, from Plaistow") or, following a journey, where you
+are and the next stop; Ask AI the last answer. Either can also be the page beside the face (Add page), a swipe away;
+there Transit has a ‹ at the top for back.
 
 **Transit** (London), Citymapper's basic flow on the watch: **From** (where you are, or a saved place or station)
 and **Where to?** on the same keyboard as Navigation (or

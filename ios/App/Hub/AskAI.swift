@@ -117,18 +117,23 @@ import UIKit
     /// answer or a dropped connection again too. 50 s at most; a refused key or a bad request at once.
     private func ask(_ p: AskAI.Provider, key: String, system: String, turns: [AskAI.Turn],
                      retrying: @escaping () -> Void) async throws -> String {
-        var using = model(p), extras = true
+        var using = model(p), tuned = true
+        // web search, unless this model refused it lately (Gemini 3's free tier never has it: no wasted try each time)
+        var search = !searchRefused(p, using)
         var spare = p.fallbacks.filter { $0 != using }
         let until = Date.now.addingTimeInterval(50)
         let waits: [Double] = [1, 2, 4, 6, 6, 6]
         var last = "\(p.name) didn't answer"
+        // the next try at once (asked differently, not because the AI was busy)
+        var now = false
         for attempt in 0..<8 {
             if attempt > 0 {
                 guard Date.now < until else { break }
                 retrying()
-                try await Task.sleep(for: .seconds(waits[min(attempt - 1, waits.count - 1)]))
+                if !now { try await Task.sleep(for: .seconds(waits[min(attempt - 1, waits.count - 1)])) }
             }
-            var req = AskAI.request(p, key: key, model: using, system: system, turns: turns, extras: extras)
+            now = false
+            var req = AskAI.request(p, key: key, model: using, system: system, turns: turns, search: search, tuned: tuned)
             req.timeoutInterval = 25
             let d: Data, code: Int
             do {
@@ -148,7 +153,7 @@ import UIKit
             if code == 200 {
                 if let t = try? AskAI.text(p, from: d) { return t }
                 // an empty answer (cut short, or only the search): plainly this time
-                extras = false
+                (search, tuned, now) = (false, false, true)
                 last = "\(p.name): no answer came"
                 continue
             }
@@ -156,15 +161,19 @@ import UIKit
             switch code {
             case 401, 403:
                 throw AskAI.Failure(message: "\(p.name) refused the API key: check it in CMF Map")
-            case 400 where extras:
-                // web search or the thinking setting refused by this model
-                extras = false
+            case 400 where tuned || search:
+                // the thinking setting (or web search) refused by this model
+                if tuned { tuned = false } else { search = false }
+                now = true
             case 404 where !spare.isEmpty:
                 // no such model for this key: the next
                 using = spare.removeFirst()
+                now = true
             case 429, 408, 500...599:
-                if code == 429, extras {
-                    extras = false
+                if code == 429, search {
+                    search = false
+                    now = true
+                    refuseSearch(p, using)
                 } else if attempt >= 1, !spare.isEmpty {
                     // busy twice: another model (Google's advice for an overloaded one)
                     using = spare.removeFirst()
@@ -175,6 +184,15 @@ import UIKit
             }
         }
         throw AskAI.Failure(message: last)
+    }
+
+    /// A model that answered 429 to web search: asked without it for a day (billing added later, it searches again).
+    private func searchRefused(_ p: AskAI.Provider, _ model: String) -> Bool {
+        let t = UserDefaults.standard.double(forKey: "ask-nosearch-\(p.rawValue)-\(model)")
+        return t > 0 && Date.now.timeIntervalSince1970 - t < 86400
+    }
+    private func refuseSearch(_ p: AskAI.Provider, _ model: String) {
+        UserDefaults.standard.set(Date.now.timeIntervalSince1970, forKey: "ask-nosearch-\(p.rawValue)-\(model)")
     }
 
     private func say(_ text: String) {

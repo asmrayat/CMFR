@@ -99,10 +99,10 @@ public enum AskAI {
         """
     }
 
-    /// The request for an answer; `extras` false: without web search and thinking settings (a model that refuses
-    /// them is asked again plainly).
+    /// The request for an answer. `search`: the AI may search the web (Gemini 3's free tier has no search: a 429);
+    /// `tuned`: thinking kept to a minimum for speed (a model without that setting refuses it: a 400).
     public static func request(_ p: Provider, key: String, model: String, system: String, turns: [Turn],
-                               extras: Bool = true) -> URLRequest {
+                               search: Bool = true, tuned: Bool = true) -> URLRequest {
         var r: URLRequest
         var body: [String: Any]
         switch p {
@@ -112,28 +112,27 @@ public enum AskAI {
             r.setValue(key, forHTTPHeaderField: "x-goog-api-key")
             // room for the thinking as well as the answer (an answer cut off by the thinking comes back empty)
             var config: [String: Any] = ["maxOutputTokens": 8192]
-            if extras { config["thinkingConfig"] = ["thinkingLevel": "low"] }
+            // the least thinking: a short spoken question wants a quick answer, not long reasoning
+            if tuned { config["thinkingConfig"] = ["thinkingLevel": "minimal"] }
             let contents: [[String: Any]] = turns.map { t -> [String: Any] in
                 ["role": t.user ? "user" : "model", "parts": [["text": t.text]]]
             }
             body = ["systemInstruction": ["parts": [["text": system]]], "contents": contents, "generationConfig": config]
-            if extras { body["tools"] = [["google_search": [String: Any]()]] }
+            if search { body["tools"] = [["google_search": [String: Any]()]] }
         case .openai:
             r = URLRequest(url: URL(string: "https://api.openai.com/v1/responses")!)
             r.setValue("Bearer \(key)", forHTTPHeaderField: "Authorization")
             let input: [[String: Any]] = turns.map { t -> [String: Any] in ["role": t.user ? "user" : "assistant", "content": t.text] }
             body = ["model": model, "instructions": system, "max_output_tokens": 8192, "input": input]
-            if extras {
-                body["tools"] = [["type": "web_search"]]
-                body["reasoning"] = ["effort": "low"]
-            }
+            if search { body["tools"] = [["type": "web_search"]] }
+            if tuned { body["reasoning"] = ["effort": "low"] }
         case .claude:
             r = URLRequest(url: URL(string: "https://api.anthropic.com/v1/messages")!)
             r.setValue(key, forHTTPHeaderField: "x-api-key")
             r.setValue("2023-06-01", forHTTPHeaderField: "anthropic-version")
             let messages: [[String: Any]] = turns.map { t -> [String: Any] in ["role": t.user ? "user" : "assistant", "content": t.text] }
             body = ["model": model, "max_tokens": 1024, "system": system, "messages": messages]
-            if extras { body["tools"] = [["type": "web_search_20250305", "name": "web_search", "max_uses": 3]] }
+            if search { body["tools"] = [["type": "web_search_20250305", "name": "web_search", "max_uses": 3]] }
         }
         r.httpMethod = "POST"
         r.timeoutInterval = 45

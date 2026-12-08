@@ -1,0 +1,177 @@
+diff --git a/scripts/apps.tsv b/scripts/apps.tsv
+index e0237c8..313bfc7 100644
+--- a/scripts/apps.tsv
++++ b/scripts/apps.tsv
+@@ -13,5 +13,5 @@ spotify	18	Spotify Control
+ spplayer	9	Spotify
+ ytmusic	14	YouTube Music
+ recorder	6	Recorder
+-transit	6	Transit
+-askai	2	Ask AI
++transit	7	Transit
++askai	3	Ask AI
+diff --git a/sdk/examples/askai/src/app.rs b/sdk/examples/askai/src/app.rs
+index 6d6d82c..92374cf 100644
+--- a/sdk/examples/askai/src/app.rs
++++ b/sdk/examples/askai/src/app.rs
+@@ -14,6 +14,8 @@ use cmf_wp2_ui::{Surface, C};
+ 
+ cmf_wp2_app::entry!(main);
+ cmf_wp2_app::app_icon!();
++// a widget on the cards (the last answer, at a glance) and a page beside the watch face (the mic a swipe away)
++cmf_wp2_app::app_features!(cmf_wp2_app::WIDGET | cmf_wp2_app::PAGE);
+ 
+ const WHITE: u16 = 0xFFFF;
+ const GREY: u16 = rgb565(0x8E, 0x8E, 0x93);
+@@ -164,6 +166,9 @@ fn main(api: &'static Api) -> i32 {
+                         Got::Done => {
+                             ui.motor.play(haptic::DONE);
+                             ui.wake_till = Some(now.wrapping_add(WAKE_MS));
++                            // the cards show the last answer (title: the question)
++                            let m = model();
++                            let _ = api.widget(m.question(), m.answer());
+                         }
+                         Got::Failed => {
+                             ui.motor.play(haptic::DOUBLE);
+diff --git a/sdk/examples/transit/src/app.rs b/sdk/examples/transit/src/app.rs
+index ee140d8..e48a86b 100644
+--- a/sdk/examples/transit/src/app.rs
++++ b/sdk/examples/transit/src/app.rs
+@@ -17,6 +17,8 @@ use cmf_wp2_ui::{Surface, C};
+ 
+ cmf_wp2_app::entry!(main);
+ cmf_wp2_app::app_icon!();
++// CMF Map: a widget on the cards (the next route, the trip followed) and a page beside the watch face
++cmf_wp2_app::app_features!(cmf_wp2_app::WIDGET | cmf_wp2_app::PAGE);
+ 
+ const SIZE: i32 = 466;
+ const WHITE: u16 = 0xFFFF;
+@@ -61,6 +63,8 @@ const LX: i32 = 104;
+ const TX: i32 = 126;
+ /// the title band: a tap there updates
+ const HEAD: i32 = 90;
++/// On the page (no crown press for back): ‹ at the top, left of the time: its centre x, y and half width.
++const BACK: (i32, i32, i32) = (C - 64, 24, 26);
+ 
+ /// After a message, wait this long for the rest of its burst before drawing.
+ const SETTLE_MS: u32 = 60;
+@@ -155,6 +159,9 @@ struct Ui {
+     look_at: u32,
+     was: Option<usize>,
+     wake_till: Option<u32>,
++    /// running as the page beside the watch face; the widget's text as last written (a sum)
++    page: bool,
++    widget_sum: u32,
+ }
+ 
+ fn main(api: &'static Api) -> i32 {
+@@ -181,7 +188,13 @@ fn main(api: &'static Api) -> i32 {
+         look_at: now,
+         was: None,
+         wake_till: None,
++        page: api.on_page(),
++        widget_sum: 0,
+     };
++    if ui.page {
++        // the top for ‹ (the face is a swipe away, with the time)
++        let _ = api.status_bar(false);
++    }
+     ui.request(b"R");
+     ui.draw();
+     let mut msg = [0u8; MSG_MAX];
+@@ -457,6 +470,16 @@ impl Ui {
+     }
+ 
+     fn tap(&mut self, x: i32, y: i32) {
++        if self.page && self.can_go_back() && (x - BACK.0).abs() <= BACK.2 + 14 && (y - BACK.1).abs() <= 28 {
++            self.motor.play(haptic::TICK);
++            if let Screen::Track(_) = self.screen {
++                self.api.keep_screen_on(false);
++                let _ = self.api.send(b"U");
++            }
++            self.back();
++            self.draw();
++            return;
++        }
+         let m = model();
+         match self.screen {
+             Screen::Search => self.tap_search(x, y),
+@@ -682,11 +705,60 @@ impl Ui {
+             Screen::Detail(i) => self.draw_detail(&mut s, i),
+             Screen::Track(_) => self.draw_track(&mut s),
+         }
++        if self.page && self.can_go_back() {
++            let (x, y, w) = BACK;
++            rrect(&mut s, x - w, y - 15, 2 * w, 30, 15, CARD, BLACK);
++            line(&mut s, x + 4, y - 7, x - 4, y, 3, Rgb(0xFF, 0xFF, 0xFF), CARD);
++            line(&mut s, x - 4, y, x + 4, y + 7, 3, Rgb(0xFF, 0xFF, 0xFF), CARD);
++        }
++        if self.screen == Screen::Routes {
++            self.widget_routes();
++        }
+         self.api.show();
+         self.due = None;
+         self.drawn_at = self.api.now();
+     }
+ 
++    /// Somewhere to go back to (on the page: the ‹ at the top).
++    fn can_go_back(&self) -> bool {
++        // (voice typing has its own ✕)
++        !(self.screen == Screen::Search && matches!(self.search.screen, Typing::Start | Typing::Voice))
++    }
++
++    /// The widget, written only when its text changes (it goes to NAND).
++    fn set_widget(&mut self, title: &str, value: &str) {
++        let mut sum: u32 = 2166136261;
++        for b in title.bytes().chain([0]).chain(value.bytes()) {
++            sum = (sum ^ u32::from(b)).wrapping_mul(16777619);
++        }
++        if sum != self.widget_sum {
++            self.widget_sum = sum;
++            let _ = self.api.widget(title, value);
++        }
++    }
++
++    /// The widget: the best route, when to leave and from where ("Leave 08:05 · District" / "from Plaistow").
++    fn widget_routes(&mut self) {
++        let m = model();
++        let Some(o) = m.opts[..m.n_opts].iter().find(|o| o.ready) else { return };
++        let mut t = Buf::new();
++        t.s("To ").s(m.to.get());
++        let mut v = Buf::new();
++        if o.start != NONE {
++            v.s("Leave ").hm(o.start);
++        } else {
++            v.num(o.mins as i32).s(" min");
++        }
++        if let Some(l) = o.legs[..o.n_legs as usize].iter().find(|l| l.kind != b'W') {
++            v.s(" \u{b7} ").s(l.label.get());
++        }
++        if !o.from.is_empty() {
++            v.s("\nfrom ").s(o.from.get());
++        }
++        let (tt, vv) = (t, v);
++        self.set_widget(tt.get(), vv.get());
++    }
++
+     fn draw_routes(&self, s: &mut impl Surface) {
+         let m = model();
+         let mut t = Buf::new();
+@@ -842,6 +914,17 @@ impl Ui {
+         let cur = tr.current(now);
+         self.moved_on(cur);
+         let tr = &model().trip;
++        {
++            // the widget: where you are and the next stop
++            let mut t = Buf::new();
++            t.s("To ").s(if tr.to.is_empty() { model().to.get() } else { tr.to.get() });
++            let mut v = Buf::new();
++            v.s("At ").s(tr.stops[cur].name.get());
++            if cur + 1 < tr.got {
++                v.s("\nNext ").s(tr.stops[cur + 1].name.get());
++            }
++            self.set_widget(t.get(), v.get());
++        }
+         let show = (cur as i32 + self.look).clamp(0, tr.got as i32 - 1) as usize;
+         let mut sub = Buf::new();
+         let mut sc = GREY;
